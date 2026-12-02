@@ -324,28 +324,45 @@ h1, h2, h3, h4, .admin-topbar-title, .stat-card-value {
 
 /* ── Forms & Inputs inside Admin ──────────────────────────────────────────── */
 .admin-layout .form-input,
-.modal-dialog .form-input {
+.modal-dialog .form-input,
+.admin-layout .admin-input,
+.modal-dialog .admin-input {
+  display: block;
   background: var(--admin-surface);
   border: 1px solid var(--admin-border-strong);
   color: var(--admin-text);
   border-radius: 0.5rem;
   padding: 0.55rem 0.75rem;
   font-size: 0.875rem;
+  line-height: 1.4;
   width: 100%;
+  box-sizing: border-box;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.admin-layout textarea.admin-input,
+.modal-dialog textarea.admin-input {
+  resize: vertical;
+  min-height: 82px;
+}
+
 .admin-layout .form-input:focus,
-.modal-dialog .form-input:focus {
+.modal-dialog .form-input:focus,
+.admin-layout .admin-input:focus,
+.modal-dialog .admin-input:focus {
   outline: none;
   border-color: var(--admin-primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 3px rgba(233, 65, 27, 0.12);
 }
 
 .admin-layout .form-label,
-.modal-dialog .form-label {
+.modal-dialog .form-label,
+.admin-layout .admin-label,
+.modal-dialog .admin-label {
+  display: block;
+  margin-bottom: 0.35rem;
   color: var(--admin-text-secondary);
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 600;
   text-transform: none;
   letter-spacing: 0.01em;
@@ -399,8 +416,21 @@ h1, h2, h3, h4, .admin-topbar-title, .stat-card-value {
 
 .admin-layout .btn-sm,
 .modal-dialog .btn-sm {
-  padding: 0.35rem 0.65rem;
+  padding: 0.38rem 0.7rem;
   font-size: 0.78rem;
+}
+
+.admin-layout .btn-xs,
+.modal-dialog .btn-xs {
+  padding: 0.25rem 0.55rem;
+  font-size: 0.74rem;
+  border-radius: 0.4rem;
+}
+
+.admin-layout .badge-info {
+  background: #F4F3EE;
+  color: #111111;
+  border: 1px solid #D6D3CB;
 }
 
 .admin-layout .btn-icon,

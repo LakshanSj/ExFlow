@@ -31,6 +31,7 @@ import {
   getExhibitionPublicPath,
 } from '../utils/exhibitionSlug';
 import { isFacilityStore } from '../utils/facilities';
+import { isExhibitionPubliclyVisible } from '../utils/exhibitionPermissions';
 
 const MapView = lazy(() => import('../components/MapView').then((m) => ({ default: m.MapView })));
 
@@ -77,7 +78,8 @@ export function ExhibitionDetailPage() {
 
         if (exErr) throw exErr;
 
-        const matched = findExhibitionBySlugOrId((allEx || []) as Exhibition[], routeKey);
+        const publicExhibitions = ((allEx || []) as Exhibition[]).filter(isExhibitionPubliclyVisible);
+        const matched = findExhibitionBySlugOrId(publicExhibitions, routeKey);
         if (!matched) {
           setExhibition(null);
           return;

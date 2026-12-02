@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import { supabase, type VisitorLocation } from '../../lib/supabase';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { LiveStatusBadge, type RealtimeChannelState } from '../../components/admin/LiveStatusBadge';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 
 // Fix Leaflet icons
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -34,6 +35,7 @@ interface PopularRoute {
 }
 
 export function AdminAnalyticsPage() {
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [channelState, setChannelState] = useState<RealtimeChannelState>('connecting');
@@ -80,17 +82,24 @@ export function AdminAnalyticsPage() {
       clearInterval(poll);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function loadAnalyticsData() {
     try {
       setRefreshing(true);
 
       // Fetch all three tables independently so one failure doesn't kill the rest
+      const locQuery = schemaReady && selectedExhibitionId
+        ? supabase.from('visitor_locations').select('*').eq('exhibition_id', selectedExhibitionId)
+        : supabase.from('visitor_locations').select('*');
+      const evQuery = schemaReady && selectedExhibitionId
+        ? supabase.from('analytics_events').select('id, event_type, target_name, user_id, created_at').eq('exhibition_id', selectedExhibitionId)
+        : supabase.from('analytics_events').select('id, event_type, target_name, user_id, created_at');
+
       const [profilesRes, locationsRes, eventsRes] = await Promise.all([
         supabase.from('profiles').select('id, role, is_anonymous, updated_at'),
-        supabase.from('visitor_locations').select('*'),
-        supabase.from('analytics_events').select('id, event_type, target_name, user_id, created_at'),
+        locQuery,
+        evQuery,
       ]);
 
       if (profilesRes.error) console.error('[Analytics] profiles error:', profilesRes.error);

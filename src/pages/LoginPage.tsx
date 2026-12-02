@@ -24,7 +24,7 @@ export function LoginPage() {
         if (profile?.role === 'admin') {
           navigate('/dashboard', { replace: true });
         } else if (profile?.role === 'store_admin') {
-          window.location.assign('/exhibitor');
+          navigate('/exhibition/dashboard', { replace: true });
         }
       } else if (profile?.role === 'store_admin' && (from === '/login' || from === '/')) {
         navigate('/exhibitor', { replace: true });
@@ -56,7 +56,7 @@ export function LoginPage() {
         navigate('/dashboard', { replace: true });
       } else if (role === 'store_admin') {
         if (isAdmin) {
-          window.location.assign('/exhibitor');
+          navigate('/exhibition/dashboard', { replace: true });
         } else {
           navigate('/exhibitor', { replace: true });
         }

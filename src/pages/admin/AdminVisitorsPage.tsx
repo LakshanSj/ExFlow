@@ -6,6 +6,7 @@ import { AdminModal } from '../../components/admin/AdminModal';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { LiveStatusBadge, type RealtimeChannelState } from '../../components/admin/LiveStatusBadge';
 import { useAuth } from '../../contexts/AuthContext';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 
 interface EnhancedVisitorProfile extends Profile {
   location?: VisitorLocation | null;
@@ -13,6 +14,7 @@ interface EnhancedVisitorProfile extends Profile {
 
 export function AdminVisitorsPage() {
   const { user } = useAuth();
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [visitors, setVisitors] = useState<EnhancedVisitorProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,13 +59,17 @@ export function AdminVisitorsPage() {
       supabase.removeChannel(channel);
       clearInterval(poll);
     };
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function fetchVisitorsAndLocations() {
     try {
+      const locQuery = schemaReady && selectedExhibitionId
+        ? supabase.from('visitor_locations').select('*').eq('exhibition_id', selectedExhibitionId).order('updated_at', { ascending: false })
+        : supabase.from('visitor_locations').select('*').order('updated_at', { ascending: false });
+
       const [profilesRes, locationsRes] = await Promise.all([
         supabase.from('profiles').select('*').eq('role', 'visitor').order('created_at', { ascending: false }),
-        supabase.from('visitor_locations').select('*').order('updated_at', { ascending: false }),
+        locQuery,
       ]);
 
       if (profilesRes.error) throw profilesRes.error;

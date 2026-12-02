@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase, type Exhibition } from '../lib/supabase';
 import { VisitorShell } from '../components/layout/VisitorShell';
+import { isExhibitionPubliclyVisible } from '../utils/exhibitionPermissions';
 
 type FilterStatus = 'all' | 'active' | 'upcoming' | 'ended';
 
@@ -62,7 +63,7 @@ export function ExhibitionDirectoryPage() {
         .select('*')
         .order('start_date', { ascending: true });
       if (error) throw error;
-      setExhibitions(data || []);
+      setExhibitions(((data || []) as Exhibition[]).filter(isExhibitionPubliclyVisible));
     } catch (err) {
       console.error('Error fetching exhibitions:', err);
     } finally {

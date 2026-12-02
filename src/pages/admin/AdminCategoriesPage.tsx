@@ -3,8 +3,10 @@ import { Plus, Edit2, Trash2, Check, Tag } from 'lucide-react';
 import { supabase, type Category } from '../../lib/supabase';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 
 export function AdminCategoriesPage() {
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -17,15 +19,16 @@ export function AdminCategoriesPage() {
 
   useEffect(() => {
     fetchCategories();
-  }, []);
+  }, [selectedExhibitionId, schemaReady]);
 
   async function fetchCategories() {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('categories')
-        .select('*')
-        .order('name');
+      let query = supabase.from('categories').select('*');
+      if (schemaReady && selectedExhibitionId) {
+        query = query.or(`exhibition_id.eq.${selectedExhibitionId},exhibition_id.is.null`);
+      }
+      const { data, error } = await query.order('name');
       if (error) throw error;
       setCategories(data || []);
     } catch (err) {
@@ -68,11 +71,14 @@ export function AdminCategoriesPage() {
       setSubmitting(true);
       setFormError('');
 
-      const payload = {
+      const payload: Record<string, unknown> = {
         name: currentCategory.name,
         icon: currentCategory.icon || null,
         color: currentCategory.color || null,
       };
+      if (schemaReady) {
+        payload.exhibition_id = currentCategory.exhibition_id ?? selectedExhibitionId ?? null;
+      }
 
       if (currentCategory.id) {
         // Update

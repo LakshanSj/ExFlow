@@ -3,11 +3,20 @@ import { Search, Edit2, Trash2, Check, UserCheck, Plus, Eye, EyeOff } from 'luci
 import { supabase, type Profile } from '../../lib/supabase';
 import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
+import { ExhibitionTeamPanel } from '../../components/admin/ExhibitionTeamPanel';
 import { useAuth } from '../../contexts/AuthContext';
+import { useExhibition } from '../../contexts/ExhibitionContext';
+import {
+  assignExhibitionAdministrator,
+  fetchExhibitionAssignments,
+  type ExhibitionAssignmentsMap,
+} from '../../services/exhibitionAssignmentService';
 
 export function AdminUsersPage() {
   const { user } = useAuth();
+  const { exhibitions, schemaReady } = useExhibition();
   const [users, setUsers] = useState<Profile[]>([]);
+  const [assignments, setAssignments] = useState<ExhibitionAssignmentsMap>({});
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -27,6 +36,8 @@ export function AdminUsersPage() {
   const [addName, setAddName] = useState('');
   const [addPhone, setAddPhone] = useState('');
   const [addRole, setAddRole] = useState<'visitor' | 'admin' | 'store_admin'>('visitor');
+  const [addExhibitionId, setAddExhibitionId] = useState('');
+  const [editExhibitionId, setEditExhibitionId] = useState('');
 
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -37,14 +48,18 @@ export function AdminUsersPage() {
 
   async function fetchUsers() {
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .in('role', ['admin', 'store_admin'])
-        .order('created_at', { ascending: false });
+      const [profilesRes, assignmentsMap] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('*')
+          .in('role', ['admin', 'store_admin'])
+          .order('created_at', { ascending: false }),
+        fetchExhibitionAssignments(),
+      ]);
 
-      if (error) throw error;
-      setUsers(data || []);
+      if (profilesRes.error) throw profilesRes.error;
+      setUsers(profilesRes.data || []);
+      setAssignments(assignmentsMap);
     } catch (err) {
       console.error('Error fetching users:', err);
     } finally {
@@ -62,6 +77,7 @@ export function AdminUsersPage() {
     }
     setEditPassword('');
     setShowEditPassword(false);
+    setEditExhibitionId(assignments[profile.id]?.[0] || exhibitions[0]?.id || '');
     setFormError('');
     setIsEditModalOpen(true);
   };
@@ -112,6 +128,10 @@ export function AdminUsersPage() {
         if (rpcPwdError) throw rpcPwdError;
       }
 
+      if (currentUserRow.role === 'store_admin' && !editExhibitionId) {
+        throw new Error('Please assign a specific exhibition for this Exhibition Administrator.');
+      }
+
       const payload = {
         name: currentUserRow.name || null,
         phone: currentUserRow.phone || null,
@@ -125,6 +145,10 @@ export function AdminUsersPage() {
         .eq('id', currentUserRow.id);
 
       if (error) throw error;
+
+      if (currentUserRow.role === 'store_admin' && editExhibitionId) {
+        await assignExhibitionAdministrator(currentUserRow.id, editExhibitionId, schemaReady);
+      }
 
       setIsEditModalOpen(false);
       fetchUsers();
@@ -163,6 +187,7 @@ export function AdminUsersPage() {
     setAddName('');
     setAddPhone('');
     setAddRole('visitor');
+    setAddExhibitionId(exhibitions[0]?.id || '');
     setFormError('');
     setIsAddModalOpen(true);
   };
@@ -181,6 +206,9 @@ export function AdminUsersPage() {
       if (!cleanUsername) throw new Error('Username or email is required.');
       if (cleanPassword.length < 6) throw new Error('Password must be at least 6 characters.');
       if (!cleanName) throw new Error('Full Name is required.');
+      if (addRole === 'store_admin' && !addExhibitionId) {
+        throw new Error('Please assign this Exhibition Administrator to a specific exhibition.');
+      }
 
       const { error } = await supabase.rpc('create_new_user', {
         username_or_email: cleanUsername,
@@ -191,6 +219,20 @@ export function AdminUsersPage() {
       });
 
       if (error) throw error;
+
+      if (addRole === 'store_admin' && addExhibitionId) {
+        const formattedEmail = cleanUsername.includes('@')
+          ? cleanUsername.toLowerCase()
+          : `${cleanUsername.toLowerCase()}@exnav.local`;
+        const { data: createdProf } = await supabase
+          .from('profiles')
+          .select('id')
+          .eq('email', formattedEmail)
+          .maybeSingle();
+        if (createdProf?.id) {
+          await assignExhibitionAdministrator(createdProf.id, addExhibitionId, schemaReady);
+        }
+      }
 
       setIsAddModalOpen(false);
       fetchUsers();
@@ -240,11 +282,30 @@ export function AdminUsersPage() {
     {
       key: 'role',
       label: 'Account Role',
-      render: (row: Profile) => (
-        <span className={`badge badge-${row.role}`}>
-          {row.role}
-        </span>
-      ),
+      render: (row: Profile) => {
+        const assignedIds = assignments[row.id] || [];
+        const assignedEx = assignedIds.length > 0
+          ? exhibitions.find((e) => e.id === assignedIds[0])
+          : null;
+        const roleDisplay =
+          row.role === 'store_admin'
+            ? 'Exhibition Administrator'
+            : row.role === 'admin'
+              ? 'Administrator'
+              : 'Visitor';
+        return (
+          <div>
+            <span className={`badge badge-${row.role}`}>
+              {roleDisplay}
+            </span>
+            {row.role === 'store_admin' && assignedEx && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--color-muted)', marginTop: '0.2rem' }}>
+                Exhibition: <strong>{assignedEx.title}</strong>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'created_at',
@@ -286,10 +347,11 @@ export function AdminUsersPage() {
 
   return (
     <main className="admin-page">
+      <ExhibitionTeamPanel />
       <header className="admin-page-header">
         <div>
           <h1>System Staff Accounts</h1>
-          <p>Manage administrators and store admin accounts</p>
+          <p>Manage administrators and exhibition administrator accounts</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <div
@@ -319,12 +381,14 @@ export function AdminUsersPage() {
       {/* Table Toolbar */}
       <section className="data-table-wrap">
         <div className="data-table-toolbar">
-          <div className="search-wrap">
+          <div className="search-wrap" style={{ width: '100%', maxWidth: '340px' }}>
             <Search size={16} className="search-icon" />
             <input
               type="text"
+              id="admin-users-search"
               placeholder="Search by name, email or username..."
               className="search-input"
+              style={{ width: '100%' }}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -435,9 +499,32 @@ export function AdminUsersPage() {
               >
                 <option value="visitor">Visitor</option>
                 <option value="admin">Administrator</option>
-                <option value="store_admin">Store Administrator</option>
+                <option value="store_admin">Exhibition Administrator</option>
               </select>
             </div>
+
+            {currentUserRow.role === 'store_admin' && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="edit-assigned-exhibition">Assigned Exhibition *</label>
+                <select
+                  id="edit-assigned-exhibition"
+                  className="form-input"
+                  required
+                  value={editExhibitionId}
+                  onChange={(e) => setEditExhibitionId(e.target.value)}
+                >
+                  <option value="">-- Select exhibition --</option>
+                  {exhibitions.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.title}
+                    </option>
+                  ))}
+                </select>
+                <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
+                  Exhibition Administrators can edit content only for their assigned exhibition.
+                </p>
+              </div>
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
               <button
@@ -600,13 +687,42 @@ export function AdminUsersPage() {
                 className="form-input"
                 required
                 value={addRole}
-                onChange={(e) => setAddRole(e.target.value as 'visitor' | 'admin' | 'store_admin')}
+                onChange={(e) => {
+                  const nextRole = e.target.value as 'visitor' | 'admin' | 'store_admin';
+                  setAddRole(nextRole);
+                  if (nextRole === 'store_admin' && !addExhibitionId && exhibitions.length > 0) {
+                    setAddExhibitionId(exhibitions[0].id);
+                  }
+                }}
               >
                 <option value="visitor">Visitor</option>
                 <option value="admin">Administrator</option>
-                <option value="store_admin">Store Administrator</option>
+                <option value="store_admin">Exhibition Administrator</option>
               </select>
             </div>
+
+            {addRole === 'store_admin' && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="add-assigned-exhibition">Assign Exhibition *</label>
+                <select
+                  id="add-assigned-exhibition"
+                  className="form-input"
+                  required
+                  value={addExhibitionId}
+                  onChange={(e) => setAddExhibitionId(e.target.value)}
+                >
+                  <option value="">-- Select exhibition --</option>
+                  {exhibitions.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.title}
+                    </option>
+                  ))}
+                </select>
+                <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
+                  This Exhibition Administrator will only be able to view and edit the selected exhibition.
+                </p>
+              </div>
+            )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
               <button

@@ -1,4 +1,4 @@
-﻿-- ============================================================
+-- ============================================================
 -- Exhibition Navigation System â€” Full Database Schema
 -- Single merged file. Run this once in Supabase SQL Editor.
 -- 
@@ -918,4 +918,319 @@ create policy "Store admins can view own store analytics"
         and s.store_admin_id = auth.uid()
     )
   );
+
+
+-- ============================================================
+-- §12  MULTI-EXHIBITION PLATFORM EXTENSION
+--      Organizations, Venues, Exhibition Memberships & Isolation
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS public.organizations (
+  id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  name        text        NOT NULL,
+  slug        text        UNIQUE NOT NULL,
+  description text,
+  logo_url    text,
+  created_by  uuid        REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE TRIGGER organizations_updated_at
+  BEFORE UPDATE ON public.organizations
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS public.organization_members (
+  id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid        NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  user_id         uuid        NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  role            text        NOT NULL DEFAULT 'exhibition_staff', -- 'org_admin' | 'exhibition_manager' | 'exhibition_staff'
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (organization_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.venues (
+  id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id uuid        REFERENCES public.organizations(id) ON DELETE SET NULL,
+  name            text        NOT NULL,
+  location        text,
+  description     text,
+  latitude        float8      NOT NULL DEFAULT 6.535472,
+  longitude       float8      NOT NULL DEFAULT 80.401000,
+  radius_meters   integer     NOT NULL DEFAULT 150,
+  google_maps_url text,
+  buildings       jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  created_by      uuid        REFERENCES auth.users(id) ON DELETE SET NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE TRIGGER venues_updated_at
+  BEFORE UPDATE ON public.venues
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.exhibitions
+  ADD COLUMN IF NOT EXISTS organization_id uuid REFERENCES public.organizations(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS venue_id        uuid REFERENCES public.venues(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS slug            text,
+  ADD COLUMN IF NOT EXISTS status          text NOT NULL DEFAULT 'published',
+  ADD COLUMN IF NOT EXISTS opening_time    text,
+  ADD COLUMN IF NOT EXISTS closing_time    text,
+  ADD COLUMN IF NOT EXISTS contact_email   text,
+  ADD COLUMN IF NOT EXISTS contact_phone   text,
+  ADD COLUMN IF NOT EXISTS brand_color     text DEFAULT '#E9411B',
+  ADD COLUMN IF NOT EXISTS selected_floors jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS selected_node_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+UPDATE public.exhibitions
+SET status = CASE WHEN is_active THEN 'published' ELSE 'draft' END
+WHERE status IS NULL OR status NOT IN ('draft', 'published', 'active', 'completed', 'archived');
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_exhibitions_slug_unique
+  ON public.exhibitions (slug) WHERE slug IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.exhibition_members (
+  id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  exhibition_id uuid        NOT NULL REFERENCES public.exhibitions(id) ON DELETE CASCADE,
+  user_id       uuid        NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  role          text        NOT NULL DEFAULT 'staff', -- 'manager' | 'staff'
+  permissions   jsonb       NOT NULL DEFAULT '["overview","exhibitors","schedule","announcements","map","visitors","analytics"]'::jsonb,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (exhibition_id, user_id)
+);
+
+ALTER TABLE public.categories
+  ADD COLUMN IF NOT EXISTS exhibition_id uuid REFERENCES public.exhibitions(id) ON DELETE CASCADE;
+
+ALTER TABLE public.announcements
+  ADD COLUMN IF NOT EXISTS exhibition_id uuid REFERENCES public.exhibitions(id) ON DELETE CASCADE;
+
+ALTER TABLE public.navigation_nodes
+  ADD COLUMN IF NOT EXISTS venue_id      uuid REFERENCES public.venues(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS exhibition_id uuid REFERENCES public.exhibitions(id) ON DELETE SET NULL;
+
+ALTER TABLE public.visitor_locations
+  ADD COLUMN IF NOT EXISTS exhibition_id uuid REFERENCES public.exhibitions(id) ON DELETE SET NULL;
+
+ALTER TABLE public.analytics_events
+  ADD COLUMN IF NOT EXISTS exhibition_id uuid REFERENCES public.exhibitions(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_exhibitions_org_id ON public.exhibitions (organization_id);
+CREATE INDEX IF NOT EXISTS idx_exhibitions_venue_id ON public.exhibitions (venue_id);
+CREATE INDEX IF NOT EXISTS idx_stores_exhibition_id ON public.stores (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_categories_exhibition_id ON public.categories (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_announcements_exhibition_id ON public.announcements (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_exhibition_events_exhibition_id ON public.exhibition_events (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_nav_nodes_venue_id ON public.navigation_nodes (venue_id);
+CREATE INDEX IF NOT EXISTS idx_nav_nodes_exhibition_id ON public.navigation_nodes (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_visitor_locations_exhibition_id ON public.visitor_locations (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_analytics_events_exhibition_id ON public.analytics_events (exhibition_id);
+CREATE INDEX IF NOT EXISTS idx_org_members_user_id ON public.organization_members (user_id);
+CREATE INDEX IF NOT EXISTS idx_exhibition_members_user_id ON public.exhibition_members (user_id);
+
+CREATE OR REPLACE FUNCTION public.is_org_admin(p_org_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT public.is_admin() OR EXISTS (
+    SELECT 1 FROM public.organization_members om
+    WHERE om.organization_id = p_org_id
+      AND om.user_id = auth.uid()
+      AND om.role = 'org_admin'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.has_any_organizer_access()
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT public.is_admin()
+    OR EXISTS (SELECT 1 FROM public.organization_members WHERE user_id = auth.uid())
+    OR EXISTS (SELECT 1 FROM public.exhibition_members WHERE user_id = auth.uid());
+$$;
+
+CREATE OR REPLACE FUNCTION public.can_access_exhibition(p_exhibition_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT CASE
+    WHEN public.is_admin() THEN true
+    WHEN p_exhibition_id IS NULL THEN public.has_any_organizer_access()
+    ELSE EXISTS (
+      SELECT 1 FROM public.exhibitions e
+      WHERE e.id = p_exhibition_id
+        AND (
+          e.created_by = auth.uid()
+          OR EXISTS (
+            SELECT 1 FROM public.organization_members om
+            WHERE om.organization_id = e.organization_id
+              AND om.user_id = auth.uid()
+              AND om.role = 'org_admin'
+          )
+          OR EXISTS (
+            SELECT 1 FROM public.exhibition_members em
+            WHERE em.exhibition_id = e.id
+              AND em.user_id = auth.uid()
+          )
+        )
+    )
+  END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.can_manage_exhibition(p_exhibition_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT CASE
+    WHEN public.is_admin() THEN true
+    WHEN p_exhibition_id IS NULL THEN public.is_admin()
+    ELSE EXISTS (
+      SELECT 1 FROM public.exhibitions e
+      WHERE e.id = p_exhibition_id
+        AND (
+          e.created_by = auth.uid()
+          OR EXISTS (
+            SELECT 1 FROM public.organization_members om
+            WHERE om.organization_id = e.organization_id
+              AND om.user_id = auth.uid()
+              AND om.role = 'org_admin'
+          )
+          OR EXISTS (
+            SELECT 1 FROM public.exhibition_members em
+            WHERE em.exhibition_id = e.id
+              AND em.user_id = auth.uid()
+              AND em.role = 'manager'
+          )
+        )
+    )
+  END;
+$$;
+
+ALTER TABLE public.organizations        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.organization_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.venues               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.exhibition_members   ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Members can read their organizations" ON public.organizations;
+DROP POLICY IF EXISTS "Admins can manage organizations" ON public.organizations;
+CREATE POLICY "Members can read their organizations"
+  ON public.organizations FOR SELECT
+  USING (
+    public.is_admin()
+    OR created_by = auth.uid()
+    OR EXISTS (
+      SELECT 1 FROM public.organization_members om
+      WHERE om.organization_id = organizations.id AND om.user_id = auth.uid()
+    )
+  );
+CREATE POLICY "Admins can manage organizations"
+  ON public.organizations FOR ALL
+  USING (public.is_org_admin(id) OR created_by = auth.uid())
+  WITH CHECK (public.is_admin() OR auth.uid() IS NOT NULL);
+
+DROP POLICY IF EXISTS "Members can read org memberships" ON public.organization_members;
+DROP POLICY IF EXISTS "Org admins can manage org memberships" ON public.organization_members;
+CREATE POLICY "Members can read org memberships"
+  ON public.organization_members FOR SELECT
+  USING (user_id = auth.uid() OR public.is_org_admin(organization_id));
+CREATE POLICY "Org admins can manage org memberships"
+  ON public.organization_members FOR ALL
+  USING (public.is_org_admin(organization_id))
+  WITH CHECK (public.is_org_admin(organization_id));
+
+DROP POLICY IF EXISTS "Anyone can read venues" ON public.venues;
+DROP POLICY IF EXISTS "Organizers can manage venues" ON public.venues;
+CREATE POLICY "Anyone can read venues"
+  ON public.venues FOR SELECT USING (true);
+CREATE POLICY "Organizers can manage venues"
+  ON public.venues FOR ALL
+  USING (public.has_any_organizer_access())
+  WITH CHECK (public.has_any_organizer_access());
+
+DROP POLICY IF EXISTS "Users can read own or managed exhibition memberships" ON public.exhibition_members;
+DROP POLICY IF EXISTS "Managers can manage exhibition memberships" ON public.exhibition_members;
+CREATE POLICY "Users can read own or managed exhibition memberships"
+  ON public.exhibition_members FOR SELECT
+  USING (user_id = auth.uid() OR public.can_manage_exhibition(exhibition_id));
+CREATE POLICY "Managers can manage exhibition memberships"
+  ON public.exhibition_members FOR ALL
+  USING (public.can_manage_exhibition(exhibition_id))
+  WITH CHECK (public.can_manage_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Anyone can read active exhibitions" ON public.exhibitions;
+DROP POLICY IF EXISTS "Admins can read all exhibitions" ON public.exhibitions;
+DROP POLICY IF EXISTS "Admins can manage exhibitions" ON public.exhibitions;
+DROP POLICY IF EXISTS "Organizers can read authorized exhibitions" ON public.exhibitions;
+DROP POLICY IF EXISTS "Organizers can manage authorized exhibitions" ON public.exhibitions;
+
+CREATE POLICY "Anyone can read active exhibitions"
+  ON public.exhibitions FOR SELECT
+  USING (status IN ('published', 'active') OR is_active = true);
+
+CREATE POLICY "Organizers can read authorized exhibitions"
+  ON public.exhibitions FOR SELECT
+  USING (public.can_access_exhibition(id));
+
+CREATE POLICY "Organizers can manage authorized exhibitions"
+  ON public.exhibitions FOR ALL
+  USING (public.can_manage_exhibition(id))
+  WITH CHECK (public.has_any_organizer_access());
+
+DROP POLICY IF EXISTS "Admins can manage categories" ON public.categories;
+DROP POLICY IF EXISTS "Organizers can manage exhibition categories" ON public.categories;
+CREATE POLICY "Organizers can manage exhibition categories"
+  ON public.categories FOR ALL
+  USING (public.can_access_exhibition(exhibition_id))
+  WITH CHECK (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can manage announcements" ON public.announcements;
+DROP POLICY IF EXISTS "Organizers can manage exhibition announcements" ON public.announcements;
+CREATE POLICY "Organizers can manage exhibition announcements"
+  ON public.announcements FOR ALL
+  USING (public.can_access_exhibition(exhibition_id))
+  WITH CHECK (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can manage stores" ON public.stores;
+DROP POLICY IF EXISTS "Organizers can manage exhibition stores" ON public.stores;
+CREATE POLICY "Organizers can manage exhibition stores"
+  ON public.stores FOR ALL
+  USING (public.can_access_exhibition(exhibition_id))
+  WITH CHECK (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can manage exhibition events" ON public.exhibition_events;
+DROP POLICY IF EXISTS "Organizers can manage exhibition schedules" ON public.exhibition_events;
+CREATE POLICY "Organizers can manage exhibition schedules"
+  ON public.exhibition_events FOR ALL
+  USING (public.can_access_exhibition(exhibition_id))
+  WITH CHECK (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can manage navigation nodes" ON public.navigation_nodes;
+DROP POLICY IF EXISTS "Organizers can manage navigation nodes" ON public.navigation_nodes;
+CREATE POLICY "Organizers can manage navigation nodes"
+  ON public.navigation_nodes FOR ALL
+  USING (public.can_access_exhibition(exhibition_id))
+  WITH CHECK (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can read analytics events" ON public.analytics_events;
+DROP POLICY IF EXISTS "Organizers can read exhibition analytics" ON public.analytics_events;
+CREATE POLICY "Organizers can read exhibition analytics"
+  ON public.analytics_events FOR SELECT
+  USING (public.can_access_exhibition(exhibition_id));
+
+DROP POLICY IF EXISTS "Admins can read all locations" ON public.visitor_locations;
+DROP POLICY IF EXISTS "Organizers can read exhibition visitor locations" ON public.visitor_locations;
+CREATE POLICY "Organizers can read exhibition visitor locations"
+  ON public.visitor_locations FOR SELECT
+  USING (public.can_access_exhibition(exhibition_id));
+
+INSERT INTO public.organizations (name, slug, description)
+SELECT 'ExFlow Organizer', 'exflow-organizer', 'Default organizer workspace'
+WHERE NOT EXISTS (SELECT 1 FROM public.organizations);
+
+INSERT INTO public.organization_members (organization_id, user_id, role)
+SELECT o.id, p.id, 'org_admin'
+FROM public.organizations o
+CROSS JOIN public.profiles p
+WHERE o.slug = 'exflow-organizer'
+  AND p.role = 'admin'
+ON CONFLICT (organization_id, user_id) DO NOTHING;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organizations        TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.organization_members TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.venues               TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.exhibition_members   TO authenticated;
+GRANT SELECT ON public.venues TO anon;
+
 

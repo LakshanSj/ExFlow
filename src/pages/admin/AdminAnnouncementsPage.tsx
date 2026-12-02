@@ -4,9 +4,11 @@ import { Plus, Edit2, Trash2, Check, Megaphone, BellRing, PhoneCall } from 'luci
 import { supabase, type Announcement } from '../../lib/supabase';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { useAuth } from '../../contexts/AuthContext';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 
 export function AdminAnnouncementsPage() {
   const { user } = useAuth();
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -25,15 +27,16 @@ export function AdminAnnouncementsPage() {
 
   useEffect(() => {
     fetchAnnouncements();
-  }, []);
+  }, [selectedExhibitionId, schemaReady]);
 
   async function fetchAnnouncements() {
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('announcements')
-        .select('*')
-        .order('created_at', { ascending: false });
+      let query = supabase.from('announcements').select('*');
+      if (schemaReady && selectedExhibitionId) {
+        query = query.eq('exhibition_id', selectedExhibitionId);
+      }
+      const { data, error } = await query.order('created_at', { ascending: false });
       if (error) throw error;
 
       // Extract current live broadcast status
@@ -92,13 +95,16 @@ export function AdminAnnouncementsPage() {
           return;
         }
 
-        const payload = {
+        const payload: Record<string, unknown> = {
           title: 'Live Voice Broadcast',
           message: ytId,
           type: 'broadcast',
           is_active: true,
           created_by: user.id,
         };
+        if (schemaReady) {
+          payload.exhibition_id = selectedExhibitionId || null;
+        }
 
         if (broadcastId) {
           // Update existing
@@ -163,13 +169,16 @@ export function AdminAnnouncementsPage() {
       setSubmitting(true);
       setFormError('');
 
-      const payload = {
+      const payload: Record<string, unknown> = {
         title: currentAnnouncement.title,
         message: currentAnnouncement.message,
         type: currentAnnouncement.type || 'info',
         is_active: !!currentAnnouncement.is_active,
         created_by: user.id,
       };
+      if (schemaReady) {
+        payload.exhibition_id = currentAnnouncement.exhibition_id ?? selectedExhibitionId ?? null;
+      }
 
       if (currentAnnouncement.id) {
         // Update

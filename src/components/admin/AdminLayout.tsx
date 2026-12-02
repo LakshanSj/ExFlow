@@ -13,6 +13,7 @@ import {
   Menu,
   X,
   ChevronLeft,
+  ChevronDown,
   BarChart3,
   ExternalLink,
   UserCheck,
@@ -22,97 +23,172 @@ import {
   Settings,
   Compass,
   QrCode,
+  Plus,
+  Layers,
+  Clock,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useExhibition } from '../../contexts/ExhibitionContext';
+import type { ExhibitionPermission } from '../../lib/supabase';
+import {
+  EXHIBITION_STATUS_META,
+  getEffectiveExhibitionStatus,
+  isExhibitionPubliclyVisible,
+} from '../../utils/exhibitionPermissions';
+import { getExhibitionPublicPath } from '../../utils/exhibitionSlug';
 
 interface NavItem {
   to: string;
   icon: ReactNode;
   label: string;
-  external?: boolean;
+  permission?: ExhibitionPermission;
+  requiresOrgAdmin?: boolean;
 }
 
 interface NavGroup {
+  id: string;
   section: string;
+  exhibitionScoped?: boolean;
   items: NavItem[];
 }
 
 const ADMIN_NAV_GROUPS: NavGroup[] = [
   {
+    id: 'hub',
+    section: 'Organizer Hub',
+    items: [
+      { to: '/dashboard', icon: <Layers size={17} />, label: 'All Exhibitions' },
+      { to: '/create', icon: <Plus size={17} />, label: 'Create Exhibition' },
+      { to: '/venues', icon: <Compass size={17} />, label: 'Venues & Maps', requiresOrgAdmin: true },
+    ],
+  },
+  {
+    id: 'overview',
     section: 'Overview',
+    exhibitionScoped: true,
     items: [
-      { to: '/dashboard', icon: <LayoutDashboard size={17} />, label: 'Dashboard' },
+      { to: '/exhibition/dashboard', icon: <LayoutDashboard size={17} />, label: 'Exhibition Dashboard', permission: 'overview' },
+      { to: '/exhibition/details', icon: <FileText size={17} />, label: 'Exhibition Details', permission: 'overview' },
+      { to: '/exhibition/schedule', icon: <Clock size={17} />, label: 'Schedule', permission: 'schedule' },
     ],
   },
   {
+    id: 'events',
     section: 'Event Management',
+    exhibitionScoped: true,
     items: [
-      { to: '/events', icon: <CalendarDays size={17} />, label: 'Events' },
-      { to: '/qr', icon: <QrCode size={17} />, label: 'Share & QR Center' },
-      { to: '/stores', icon: <Store size={17} />, label: 'Exhibitors & Stalls' },
-      { to: '/categories', icon: <Tag size={17} />, label: 'Categories' },
-      { to: '/facilities', icon: <Coffee size={17} />, label: 'Facilities' },
-      { to: '/announcements', icon: <Megaphone size={17} />, label: 'Announcements' },
+      { to: '/stores', icon: <Store size={17} />, label: 'Exhibitors & Stalls', permission: 'exhibitors' },
+      { to: '/categories', icon: <Tag size={17} />, label: 'Categories', permission: 'exhibitors' },
+      { to: '/facilities', icon: <Coffee size={17} />, label: 'Facilities', permission: 'exhibitors' },
+      { to: '/announcements', icon: <Megaphone size={17} />, label: 'Announcements', permission: 'announcements' },
     ],
   },
   {
-    section: 'Venue Builder',
+    id: 'venue',
+    section: 'Venue & Navigation',
+    exhibitionScoped: true,
     items: [
-      { to: '/blocks', icon: <Building2 size={17} />, label: 'Buildings & Floors' },
-      { to: '/nodes', icon: <Navigation2 size={17} />, label: 'Map Editor & Nodes' },
+      { to: '/blocks', icon: <Building2 size={17} />, label: 'Buildings & Floors', permission: 'map' },
+      { to: '/nodes', icon: <Navigation2 size={17} />, label: 'Map Editor & Nodes', permission: 'map' },
     ],
   },
   {
-    section: 'Live Operations',
+    id: 'operations',
+    section: 'Visitor Operations',
+    exhibitionScoped: true,
     items: [
-      { to: '/visitors', icon: <Users size={17} />, label: 'Live Visitors' },
-      { to: '/emergency', icon: <PhoneCall size={17} />, label: 'Broadcast & Emergency' },
+      { to: '/visitors', icon: <Users size={17} />, label: 'Live Visitors', permission: 'visitors' },
+      { to: '/emergency', icon: <PhoneCall size={17} />, label: 'Broadcast & Emergency', permission: 'announcements' },
     ],
   },
   {
+    id: 'distribution',
+    section: 'Distribution',
+    exhibitionScoped: true,
+    items: [
+      { to: '/qr', icon: <QrCode size={17} />, label: 'Share & QR Center', permission: 'qr' },
+    ],
+  },
+  {
+    id: 'analytics',
     section: 'Analytics',
+    exhibitionScoped: true,
     items: [
-      { to: '/analytics', icon: <BarChart3 size={17} />, label: 'Insights & Heatmaps' },
+      { to: '/analytics', icon: <BarChart3 size={17} />, label: 'Insights & Heatmaps', permission: 'analytics' },
     ],
   },
   {
-    section: 'Platform',
+    id: 'settings',
+    section: 'Settings',
+    exhibitionScoped: true,
     items: [
-      { to: '/onboarding', icon: <Compass size={17} />, label: 'Venue Onboarding' },
-      { to: '/users', icon: <UserCheck size={17} />, label: 'Team & Roles' },
-      { to: '/dashboard#venue-settings', icon: <Settings size={17} />, label: 'Venue Settings' },
+      { to: '/exhibition/settings', icon: <Settings size={17} />, label: 'Exhibition Settings', permission: 'settings' },
+      { to: '/users', icon: <UserCheck size={17} />, label: 'Team & Permissions', permission: 'team' },
     ],
   },
 ];
 
 const ROUTE_TITLES: Record<string, string> = {
-  '/dashboard': 'Dashboard',
-  '/events': 'Events & Exhibitions',
-  '/exhibitions': 'Events & Exhibitions',
+  '/dashboard': 'Organizer Hub',
+  '/create': 'Create Exhibition',
+  '/venues': 'Venues & Physical Infrastructure',
+  '/exhibition/dashboard': 'Exhibition Dashboard',
+  '/exhibition/details': 'Exhibition Details',
+  '/exhibition/schedule': 'Exhibition Schedule',
+  '/exhibition/settings': 'Exhibition Settings',
+  '/events': 'Exhibitions & Events',
+  '/exhibitions': 'Exhibitions & Events',
   '/stores': 'Exhibitors & Stalls',
   '/categories': 'Categories',
   '/facilities': 'Facilities',
   '/announcements': 'Announcements',
   '/blocks': 'Buildings & Floors',
-  '/nodes': 'Venue Map Editor & Nodes',
+  '/nodes': 'Map Editor & Nodes',
   '/visitors': 'Live Visitors',
   '/emergency': 'Broadcast & Emergency',
-  '/analytics': 'Analytics & Heatmaps',
-  '/qr': 'Exhibition Share & QR Center',
+  '/analytics': 'Insights & Heatmaps',
+  '/qr': 'Share & QR Center',
   '/onboarding': 'Venue Onboarding Wizard',
-  '/users': 'Team & Roles',
+  '/users': 'Exhibition Team & Permissions',
 };
 
 export function AdminLayout({ children }: { children: ReactNode }) {
   const { signOut, profile } = useAuth();
+  const {
+    exhibitions,
+    selectedExhibitionId,
+    selectedExhibition,
+    selectExhibition,
+    hasPermission,
+    isOrgAdmin,
+    isExhibitionAdminOnly,
+  } = useExhibition();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const handleSignOut = async () => {
     await signOut();
     navigate('/login');
+  };
+
+  const toggleGroup = (id: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleSelectExhibitionChange = (nextId: string) => {
+    if (!nextId) {
+      selectExhibition(null);
+      navigate('/dashboard');
+      return;
+    }
+    selectExhibition(nextId);
+    if (location.pathname === '/dashboard' || location.pathname.startsWith('/create')) {
+      navigate('/exhibition/dashboard');
+    }
   };
 
   const sidebarClass = [
@@ -121,8 +197,19 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     mobileOpen ? 'open' : '',
   ].filter(Boolean).join(' ');
 
-  const currentTitle = ROUTE_TITLES[location.pathname] ?? 'Organizer Portal';
-  const roleLabel = profile?.role === 'store_admin' ? 'Exhibitor Admin' : 'Administrator';
+  const currentTitle = location.pathname.startsWith('/create')
+    ? 'Create Exhibition'
+    : ROUTE_TITLES[location.pathname] ?? 'Organizer Portal';
+  const roleLabel =
+    profile?.role === 'store_admin'
+      ? 'Exhibition Administrator'
+      : isOrgAdmin
+        ? 'Organization Admin'
+        : 'Exhibition Team';
+
+  const selectedStatus = selectedExhibition
+    ? EXHIBITION_STATUS_META[getEffectiveExhibitionStatus(selectedExhibition)]
+    : null;
 
   return (
     <div className="admin-layout">
@@ -133,69 +220,147 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             <MapPin size={17} color="#fff" />
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="admin-sidebar-brand">ExNav Organizer</div>
+            <div className="admin-sidebar-brand">ExFlow Organizer</div>
             {!collapsed && (
               <div style={{ fontSize: '0.68rem', color: '#98A2B3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                Venue Control Platform
+                Multi-Exhibition Platform
               </div>
             )}
           </div>
         </div>
 
+        {/* Persistent Exhibition Selector */}
+        {!collapsed && (
+          <div
+            style={{
+              padding: '0.75rem 0.85rem',
+              borderBottom: '1px solid rgba(255,255,255,0.08)',
+              background: 'rgba(255,255,255,0.03)',
+            }}
+          >
+            <label
+              htmlFor="sidebar-exhibition-selector"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '0.66rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.08em',
+                color: '#98A2B3',
+                marginBottom: '0.35rem',
+              }}
+            >
+              <span>{isExhibitionAdminOnly ? 'Assigned Exhibition' : 'Active Exhibition'}</span>
+              {selectedStatus && (
+                <span
+                  style={{
+                    fontSize: '0.62rem',
+                    padding: '0.08rem 0.35rem',
+                    borderRadius: '3px',
+                    background: selectedStatus.bg,
+                    color: selectedStatus.color,
+                  }}
+                >
+                  {selectedStatus.label}
+                </span>
+              )}
+            </label>
+            <select
+              id="sidebar-exhibition-selector"
+              value={selectedExhibitionId || ''}
+              disabled={isExhibitionAdminOnly && exhibitions.length <= 1}
+              onChange={(e) => handleSelectExhibitionChange(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '0.45rem 0.6rem',
+                borderRadius: '6px',
+                background: '#1E2430',
+                color: '#FFFFFF',
+                border: '1px solid rgba(255,255,255,0.14)',
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                cursor: isExhibitionAdminOnly && exhibitions.length <= 1 ? 'default' : 'pointer',
+              }}
+            >
+              {!isExhibitionAdminOnly && <option value="">All Exhibitions (Hub)</option>}
+              {exhibitions.length === 0 && isExhibitionAdminOnly && (
+                <option value="">No Exhibition Assigned</option>
+              )}
+              {exhibitions.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <nav className="admin-sidebar-nav">
-          {profile?.role === 'store_admin' ? (
-            <>
-              <div className="admin-sidebar-section">Management</div>
-              <NavLink
-                to="/stores"
-                className={({ isActive }) => `admin-nav-item${isActive ? ' active' : ''}`}
-                onClick={() => setMobileOpen(false)}
-                title={collapsed ? 'My Store' : undefined}
-              >
-                <span className="nav-icon"><Store size={17} /></span>
-                <span className="admin-nav-label">My Exhibitor Stall</span>
-              </NavLink>
-            </>
-          ) : (
-            ADMIN_NAV_GROUPS.map((group) => (
-              <div key={group.section} style={{ marginBottom: '0.25rem' }}>
-                {!collapsed && (
-                  <div className="admin-sidebar-section">{group.section}</div>
-                )}
-                {group.items.map((item) =>
-                  item.external ? (
-                    <a
-                      key={item.to}
-                      href={item.to}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="admin-nav-item"
-                      onClick={() => setMobileOpen(false)}
-                      title={collapsed ? item.label : undefined}
+          {ADMIN_NAV_GROUPS.map((group) => {
+            if (isExhibitionAdminOnly && group.id === 'hub') {
+              return null;
+            }
+            const visibleItems = group.items.filter((item) => {
+              if (item.requiresOrgAdmin && !isOrgAdmin) return false;
+              if (isExhibitionAdminOnly && item.to === '/users') return false;
+              if (item.permission && selectedExhibition && !hasPermission(item.permission)) {
+                return false;
+              }
+              return true;
+            });
+
+            if (visibleItems.length === 0) return null;
+            const isGroupCollapsed = Boolean(collapsedGroups[group.id]);
+
+              return (
+                <div key={group.id} style={{ marginBottom: '0.25rem' }}>
+                  {!collapsed && (
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id)}
+                      className="admin-sidebar-section"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        background: 'transparent',
+                        border: 'none',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
                     >
-                      <span className="nav-icon">{item.icon}</span>
-                      <span className="admin-nav-label" style={{ flex: 1 }}>{item.label}</span>
-                      {!collapsed && <ExternalLink size={12} style={{ opacity: 0.6 }} />}
-                    </a>
-                  ) : (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.to === '/dashboard'}
-                      className={({ isActive }) =>
-                        `admin-nav-item${isActive && !item.to.includes('#') ? ' active' : ''}`
-                      }
-                      onClick={() => setMobileOpen(false)}
-                      title={collapsed ? item.label : undefined}
-                    >
-                      <span className="nav-icon">{item.icon}</span>
-                      <span className="admin-nav-label">{item.label}</span>
-                    </NavLink>
-                  )
-                )}
-              </div>
-            ))
-          )}
+                      <span>{group.section}</span>
+                      <ChevronDown
+                        size={12}
+                        style={{
+                          transform: isGroupCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+                          transition: 'transform 0.15s ease',
+                          opacity: 0.7,
+                        }}
+                      />
+                    </button>
+                  )}
+
+                  {(!isGroupCollapsed || collapsed) &&
+                    visibleItems.map((item) => (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        end={item.to === '/dashboard'}
+                        className={({ isActive }) => `admin-nav-item${isActive ? ' active' : ''}`}
+                        onClick={() => setMobileOpen(false)}
+                        title={collapsed ? item.label : undefined}
+                      >
+                        <span className="nav-icon">{item.icon}</span>
+                        <span className="admin-nav-label">{item.label}</span>
+                      </NavLink>
+                    ))}
+                </div>
+              );
+            })}
         </nav>
 
         <div className="admin-sidebar-footer">
@@ -249,7 +414,52 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               {mobileOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-              <span className="admin-topbar-title" style={{ color: 'var(--admin-text)', fontSize: '0.95rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {selectedExhibition && location.pathname !== '/dashboard' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard')}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      color: 'var(--admin-text-muted)',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Hub
+                  </button>
+                  <span style={{ color: 'var(--admin-text-muted)', fontSize: '0.8rem' }}>/</span>
+                  <span
+                    style={{
+                      fontSize: '0.82rem',
+                      fontWeight: 700,
+                      color: '#E9411B',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      maxWidth: '180px',
+                    }}
+                  >
+                    {selectedExhibition.title}
+                  </span>
+                  <span style={{ color: 'var(--admin-text-muted)', fontSize: '0.8rem' }}>/</span>
+                </>
+              )}
+              <span
+                className="admin-topbar-title"
+                style={{
+                  color: 'var(--admin-text)',
+                  fontSize: '0.95rem',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
                 {currentTitle}
               </span>
             </div>
@@ -261,6 +471,19 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            {selectedExhibition && isExhibitionPubliclyVisible(selectedExhibition) && (
+              <a
+                href={getExhibitionPublicPath(selectedExhibition)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-ghost btn-sm"
+                title={`Open public page for ${selectedExhibition.title}`}
+              >
+                <CalendarDays size={14} />
+                <span className="hidden md:inline">Public Link</span>
+              </a>
+            )}
+
             <a
               href="/"
               className="btn btn-ghost btn-sm"

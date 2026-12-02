@@ -11,17 +11,31 @@ import {
 } from 'lucide-react';
 import { supabase, type Exhibition } from '../../lib/supabase';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 import { getCanonicalExhibitionUrl, getExhibitionPublicPath } from '../../utils/exhibitionSlug';
 
 export function AdminQrCenterPage() {
+  const { exhibitions: contextExhibitions, selectedExhibitionId, selectExhibition } = useExhibition();
   const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
-  const [selectedId, setSelectedId] = useState<string>('');
+  const [selectedId, setSelectedId] = useState<string>(selectedExhibitionId || '');
   const [loading, setLoading] = useState(true);
   const [qrPngUrl, setQrPngUrl] = useState<string>('');
   const [qrSvg, setQrSvg] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (selectedExhibitionId) {
+      setSelectedId(selectedExhibitionId);
+    }
+  }, [selectedExhibitionId]);
+
+  useEffect(() => {
+    if (contextExhibitions.length > 0) {
+      setExhibitions(contextExhibitions);
+      setSelectedId((prev) => prev || selectedExhibitionId || contextExhibitions[0].id);
+      setLoading(false);
+      return;
+    }
     async function load() {
       try {
         setLoading(true);
@@ -32,7 +46,7 @@ export function AdminQrCenterPage() {
         const list = (data || []) as Exhibition[];
         setExhibitions(list);
         if (list.length > 0) {
-          setSelectedId(list[0].id);
+          setSelectedId((prev) => prev || list[0].id);
         }
       } catch (err) {
         console.error('Error loading exhibitions for QR center:', err);
@@ -41,7 +55,7 @@ export function AdminQrCenterPage() {
       }
     }
     load();
-  }, []);
+  }, [contextExhibitions, selectedExhibitionId]);
 
   const selectedExhibition = exhibitions.find((e) => e.id === selectedId) || null;
   const canonicalUrl = selectedExhibition ? getCanonicalExhibitionUrl(selectedExhibition) : '';
@@ -130,7 +144,10 @@ export function AdminQrCenterPage() {
                 id="qr-exhibition-select"
                 className="form-input"
                 value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedId(e.target.value);
+                  selectExhibition(e.target.value || null);
+                }}
               >
                 {exhibitions.map((ex) => (
                   <option key={ex.id} value={ex.id}>

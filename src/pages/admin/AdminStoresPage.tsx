@@ -34,6 +34,7 @@ import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { useAuth } from '../../contexts/AuthContext';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 import { FormMapPicker } from '../../components/admin/FormMapPicker';
 import { QrCodeModal } from '../../components/admin/QrCodeModal';
 import { formatStoreHours } from '../../utils/storeHours';
@@ -43,6 +44,7 @@ import { extractBlocksFromNodes, matchStoreToBlock, parseBlockAndFloor, formatBl
 
 export function AdminStoresPage() {
   const { user, profile } = useAuth();
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [stores, setStores] = useState<Store[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
@@ -119,13 +121,21 @@ export function AdminStoresPage() {
     if (user) {
       loadDependencies();
     }
-  }, [user, profile?.role]);
+  }, [user, profile?.role, selectedExhibitionId]);
 
   async function loadDependencies() {
     try {
       setLoading(true);
+      const catQuery = schemaReady && selectedExhibitionId
+        ? supabase
+            .from('categories')
+            .select('*')
+            .or(`exhibition_id.eq.${selectedExhibitionId},exhibition_id.is.null`)
+            .order('name')
+        : supabase.from('categories').select('*').order('name');
+
       const [categoriesRes, exhibitionsRes, storeAdminsRes, nodesRes] = await Promise.all([
-        supabase.from('categories').select('*').order('name'),
+        catQuery,
         supabase.from('exhibitions').select('*').order('title'),
         supabase.from('profiles').select('*').eq('role', 'store_admin').order('name'),
         supabase.from('navigation_nodes').select('*'),
@@ -170,7 +180,9 @@ export function AdminStoresPage() {
           exhibitions:exhibition_id (id, title)
         `);
 
-      if (profile?.role === 'store_admin' && user?.id) {
+      if (selectedExhibitionId) {
+        query = query.eq('exhibition_id', selectedExhibitionId);
+      } else if (profile?.role === 'store_admin' && user?.id) {
         query = query.eq('store_admin_id', user.id);
       }
 
@@ -236,7 +248,7 @@ export function AdminStoresPage() {
       description: '',
       logo_url: '',
       category_id: categories[0]?.id || '',
-      exhibition_id: exhibitions[0]?.id || '',
+      exhibition_id: selectedExhibitionId || exhibitions[0]?.id || '',
       floor: defaultBlock ? formatBlockAndFloor(defaultBlock.name, defaultFloor) : 'Ground Floor',
       block_node_id: defaultBlock?.id || null,
       opening_time: '09:00:00',
@@ -288,7 +300,7 @@ export function AdminStoresPage() {
         description: currentStore.description || null,
         logo_url: currentStore.logo_url || null,
         category_id: currentStore.category_id || null,
-        exhibition_id: currentStore.exhibition_id || null,
+        exhibition_id: currentStore.exhibition_id || selectedExhibitionId || null,
         floor: currentStore.floor || null,
         block_node_id: finalBlockNodeId,
         opening_time: currentStore.opening_time || null,

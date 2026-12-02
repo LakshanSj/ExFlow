@@ -34,6 +34,7 @@ export interface VisitorLocation {
   id: string;
   user_id: string | null;
   session_id: string | null;
+  exhibition_id?: string | null;
   latitude: number;
   longitude: number;
   accuracy: number | null;
@@ -45,6 +46,74 @@ export interface Category {
   name: string;
   icon: string | null;
   color: string | null;
+  exhibition_id?: string | null;
+  created_at: string;
+}
+
+export type ExhibitionStatus = 'draft' | 'published' | 'active' | 'completed' | 'archived';
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  logo_url: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type OrgRole = 'org_admin' | 'exhibition_manager' | 'exhibition_staff';
+
+export interface OrganizationMember {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  role: OrgRole;
+  created_at: string;
+}
+
+export interface VenueBuilding {
+  id: string;
+  name: string;
+  floors: number;
+  zone?: string;
+}
+
+export interface Venue {
+  id: string;
+  organization_id: string | null;
+  name: string;
+  location: string | null;
+  description: string | null;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  google_maps_url: string | null;
+  buildings: VenueBuilding[];
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ExhibitionPermission =
+  | 'overview'
+  | 'exhibitors'
+  | 'schedule'
+  | 'announcements'
+  | 'map'
+  | 'visitors'
+  | 'analytics'
+  | 'qr'
+  | 'settings'
+  | 'team';
+
+export interface ExhibitionMember {
+  id: string;
+  exhibition_id: string;
+  user_id: string;
+  role: 'manager' | 'staff';
+  permissions: ExhibitionPermission[];
   created_at: string;
 }
 
@@ -60,9 +129,22 @@ export interface Exhibition {
   longitude: number | null;
   is_featured: boolean;
   is_active: boolean;
+  organization_id?: string | null;
+  venue_id?: string | null;
+  slug?: string | null;
+  status?: ExhibitionStatus;
+  opening_time?: string | null;
+  closing_time?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  brand_color?: string | null;
+  selected_floors?: string[];
+  selected_node_ids?: string[];
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  // Optional joined venue
+  venues?: Pick<Venue, 'id' | 'name' | 'location'> | null;
 }
 
 export interface ExhibitionEvent {
@@ -132,6 +214,7 @@ export interface Announcement {
   message: string;
   type: 'info' | 'warning' | 'emergency' | 'broadcast' | 'settings';
   is_active: boolean;
+  exhibition_id?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -147,6 +230,8 @@ export interface NavigationNode {
   floor: string | null;
   type: NodeType;
   store_id: string | null;
+  venue_id?: string | null;
+  exhibition_id?: string | null;
   created_at: string;
 }
 

@@ -22,6 +22,7 @@ import { VenueSettingsPanel, type SlotRow } from '../../components/admin/VenueSe
 import { fetchLiveCounterConfig, saveLiveCounterConfig } from '../../services/appSettingsService';
 import { useRealtimeOnlineCount } from '../../services/presenceService';
 import { useVisitorStats } from '../../services/visitorStatsService';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 
 interface DashboardStats {
   registeredCount: number;
@@ -54,6 +55,7 @@ interface PopularDestination {
 }
 
 export function AdminDashboardPage() {
+  const { selectedExhibitionId, schemaReady } = useExhibition();
   const [stats, setStats] = useState<DashboardStats>({
     registeredCount: 0,
     anonymousCount: 0,
@@ -150,6 +152,22 @@ export function AdminDashboardPage() {
           // Optional cleanup RPC
         }
 
+        const storesCountQ = selectedExhibitionId
+          ? supabase.from('stores').select('id', { count: 'exact', head: true }).eq('exhibition_id', selectedExhibitionId)
+          : supabase.from('stores').select('id', { count: 'exact', head: true });
+        const annCountQ = schemaReady && selectedExhibitionId
+          ? supabase.from('announcements').select('id', { count: 'exact', head: true }).eq('exhibition_id', selectedExhibitionId).in('type', ['info', 'warning', 'emergency'])
+          : supabase.from('announcements').select('id', { count: 'exact', head: true }).in('type', ['info', 'warning', 'emergency']);
+        const emergCountQ = schemaReady && selectedExhibitionId
+          ? supabase.from('announcements').select('id', { count: 'exact', head: true }).eq('exhibition_id', selectedExhibitionId).eq('type', 'emergency').eq('is_active', true)
+          : supabase.from('announcements').select('id', { count: 'exact', head: true }).eq('type', 'emergency').eq('is_active', true);
+        const engCountQ = schemaReady && selectedExhibitionId
+          ? supabase.from('analytics_events').select('id', { count: 'exact', head: true }).eq('exhibition_id', selectedExhibitionId)
+          : supabase.from('analytics_events').select('id', { count: 'exact', head: true });
+        const anonCountQ = schemaReady && selectedExhibitionId
+          ? supabase.from('visitor_locations').select('id', { count: 'exact', head: true }).eq('exhibition_id', selectedExhibitionId).is('user_id', null)
+          : supabase.from('visitor_locations').select('id', { count: 'exact', head: true }).is('user_id', null);
+
         const [
           registeredRes,
           anonymousRes,
@@ -161,18 +179,20 @@ export function AdminDashboardPage() {
           featuredEventRes,
         ] = await Promise.all([
           supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('is_anonymous', false),
-          supabase.from('visitor_locations').select('id', { count: 'exact', head: true }).is('user_id', null),
+          anonCountQ,
           supabase.from('exhibitions').select('id', { count: 'exact', head: true }),
-          supabase.from('stores').select('id', { count: 'exact', head: true }),
-          supabase.from('announcements').select('id', { count: 'exact', head: true }).in('type', ['info', 'warning', 'emergency']),
-          supabase.from('announcements').select('id', { count: 'exact', head: true }).eq('type', 'emergency').eq('is_active', true),
-          supabase.from('analytics_events').select('id', { count: 'exact', head: true }),
-          supabase
-            .from('exhibitions')
-            .select('id, title, location, start_date, end_date')
-            .eq('is_active', true)
-            .order('is_featured', { ascending: false })
-            .limit(1),
+          storesCountQ,
+          annCountQ,
+          emergCountQ,
+          engCountQ,
+          selectedExhibitionId
+            ? supabase.from('exhibitions').select('id, title, location, start_date, end_date').eq('id', selectedExhibitionId).limit(1)
+            : supabase
+                .from('exhibitions')
+                .select('id, title, location, start_date, end_date')
+                .eq('is_active', true)
+                .order('is_featured', { ascending: false })
+                .limit(1),
         ]);
 
         setStats({
@@ -188,15 +208,25 @@ export function AdminDashboardPage() {
           setActiveEvent(featuredEventRes.data[0]);
         }
 
+        const popQuery = schemaReady && selectedExhibitionId
+          ? supabase
+              .from('analytics_events')
+              .select('target_name, event_type')
+              .eq('exhibition_id', selectedExhibitionId)
+              .in('event_type', ['store_view', 'route_calculation'])
+              .order('created_at', { ascending: false })
+              .limit(250)
+          : supabase
+              .from('analytics_events')
+              .select('target_name, event_type')
+              .in('event_type', ['store_view', 'route_calculation'])
+              .order('created_at', { ascending: false })
+              .limit(250);
+
         const [settingsRes, nodesRes, popularRes] = await Promise.all([
           supabase.from('announcements').select('*').eq('type', 'settings').limit(1),
           supabase.from('navigation_nodes').select('id, label, floor, type, latitude, longitude').order('label'),
-          supabase
-            .from('analytics_events')
-            .select('target_name, event_type')
-            .in('event_type', ['store_view', 'route_calculation'])
-            .order('created_at', { ascending: false })
-            .limit(250),
+          popQuery,
         ]);
 
         if (nodesRes.data) setAvailableNodes(nodesRes.data);
@@ -254,10 +284,17 @@ export function AdminDashboardPage() {
           );
         }
 
+        const recentAnnQ = schemaReady && selectedExhibitionId
+          ? supabase.from('announcements').select('id, title, created_at').eq('exhibition_id', selectedExhibitionId).in('type', ['info', 'warning', 'emergency']).order('created_at', { ascending: false }).limit(5)
+          : supabase.from('announcements').select('id, title, created_at').in('type', ['info', 'warning', 'emergency']).order('created_at', { ascending: false }).limit(5);
+        const recentLocQ = schemaReady && selectedExhibitionId
+          ? supabase.from('visitor_locations').select('id, session_id, updated_at').eq('exhibition_id', selectedExhibitionId).is('user_id', null).order('updated_at', { ascending: false }).limit(5)
+          : supabase.from('visitor_locations').select('id, session_id, updated_at').is('user_id', null).order('updated_at', { ascending: false }).limit(5);
+
         const [recentAnnouncements, recentProfiles, recentVisitorLocations] = await Promise.all([
-          supabase.from('announcements').select('id, title, created_at').in('type', ['info', 'warning', 'emergency']).order('created_at', { ascending: false }).limit(5),
+          recentAnnQ,
           supabase.from('profiles').select('id, name, created_at').eq('is_anonymous', false).order('created_at', { ascending: false }).limit(5),
-          supabase.from('visitor_locations').select('id, session_id, updated_at').is('user_id', null).order('updated_at', { ascending: false }).limit(5),
+          recentLocQ,
         ]);
 
         const rawItems: Array<{ id: string; type: 'visitor_location' | 'announcement'; title: string; subtitle: string; timestamp: number }> = [];
@@ -297,7 +334,7 @@ export function AdminDashboardPage() {
     }
 
     loadDashboardData();
-  }, []);
+  }, [selectedExhibitionId]);
 
   const handleSelectExitNode = (nodeId: string) => {
     setExitGateNodeId(nodeId);
