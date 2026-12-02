@@ -1,8 +1,5 @@
 import React from 'react';
 import { MapPin, ExternalLink, ShieldAlert, Compass } from 'lucide-react';
-import defaultPlatformLogo from '../pics/logo.png';
-import defaultPartnerLogo from '../pics/partner.png';
-import defaultPartner2Logo from '../pics/partner2.png';
 
 interface PremisesBypassScreenProps {
   onBypass: () => void;
@@ -49,50 +46,42 @@ export const PremisesBypassScreen: React.FC<PremisesBypassScreenProps> = ({
         color: '#111111',
       }}
     >
-      {/* ── Top Header: Platform Logo ──────────────────────── */}
+      {/* ── Top Header: ExFlow Brand Mark ──────────────────── */}
       <header
         style={{
           display: 'flex',
-          flexDirection: 'column',
           alignItems: 'center',
-          gap: '0.4rem',
+          justifyContent: 'center',
+          gap: '0.6rem',
           position: 'relative',
           zIndex: 2,
         }}
       >
-        <div
+        <span
+          aria-hidden="true"
           style={{
-            position: 'relative',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
+            width: '32px',
+            height: '32px',
+            backgroundColor: '#111111',
+            color: '#FFFFFF',
           }}
         >
-          {/* Subtle glow behind logo */}
-          <div
-            style={{
-              position: 'absolute',
-              width: '120px',
-              height: '50px',
-              borderRadius: '50%',
-              background: 'radial-gradient(circle, rgba(99, 102, 241, 0.6) 0%, transparent 70%)',
-              filter: 'blur(16px)',
-              pointerEvents: 'none',
-            }}
-          />
-          <img
-            src={defaultPlatformLogo}
-            alt="ExFlow"
-            style={{
-              height: '56px',
-              width: 'auto',
-              maxWidth: '220px',
-              objectFit: 'contain',
-              position: 'relative',
-              filter: 'drop-shadow(0 4px 16px rgba(99, 102, 241, 0.4))',
-            }}
-          />
-        </div>
+          <Compass size={17} strokeWidth={2.2} />
+        </span>
+        <span
+          style={{
+            fontSize: '1.3rem',
+            fontWeight: 800,
+            letterSpacing: '-0.03em',
+            color: '#111111',
+            lineHeight: 1,
+          }}
+        >
+          ExFlow<span style={{ color: '#E9411B' }}>.</span>
+        </span>
       </header>
 
       {/* ── Center Content: Notice & Actions ──────────────── */}
@@ -319,120 +308,6 @@ export const PremisesBypassScreen: React.FC<PremisesBypassScreenProps> = ({
           )}
         </div>
       </main>
-
-      {/* ── Footer: Partner Logos (CipherX & PrintX) ───────── */}
-      <footer
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '0.65rem',
-          width: '100%',
-          maxWidth: '480px',
-          position: 'relative',
-          zIndex: 2,
-          borderTop: '1px solid rgba(255, 255, 255, 0.07)',
-          paddingTop: '0.9rem',
-        }}
-      >
-        <span
-          style={{
-            fontSize: '0.72rem',
-            fontWeight: 700,
-            textTransform: 'uppercase',
-            letterSpacing: '0.12em',
-            color: 'rgba(148, 163, 184, 0.65)',
-          }}
-        >
-          Powered By
-        </span>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '1.25rem',
-            flexWrap: 'wrap',
-          }}
-        >
-          {/* CipherX Logo Capsule */}
-          <a
-            href="https://cipherx.com.lk"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="CipherX - cipherx.com.lk"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '0.4rem 0.85rem',
-              borderRadius: '12px',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(34, 211, 238, 0.25)',
-              boxShadow: '0 0 16px rgba(34, 211, 238, 0.1)',
-              transition: 'all 0.2s ease',
-              textDecoration: 'none',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(34, 211, 238, 0.6)';
-              e.currentTarget.style.boxShadow = '0 0 20px rgba(34, 211, 238, 0.25)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(34, 211, 238, 0.25)';
-              e.currentTarget.style.boxShadow = '0 0 16px rgba(34, 211, 238, 0.1)';
-            }}
-          >
-            <img
-              src={defaultPartnerLogo}
-              alt="CipherX"
-              style={{
-                height: '24px',
-                width: 'auto',
-                objectFit: 'contain',
-              }}
-            />
-          </a>
-
-          {/* PrintX Logo Capsule */}
-          <a
-            href="https://printx.web.lk"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="PrintX - printx.web.lk"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '0.4rem 0.85rem',
-              borderRadius: '12px',
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid rgba(168, 85, 247, 0.25)',
-              boxShadow: '0 0 16px rgba(168, 85, 247, 0.1)',
-              transition: 'all 0.2s ease',
-              textDecoration: 'none',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(168, 85, 247, 0.6)';
-              e.currentTarget.style.boxShadow = '0 0 20px rgba(168, 85, 247, 0.25)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.borderColor = 'rgba(168, 85, 247, 0.25)';
-              e.currentTarget.style.boxShadow = '0 0 16px rgba(168, 85, 247, 0.1)';
-            }}
-          >
-            <img
-              src={defaultPartner2Logo}
-              alt="PrintX"
-              style={{
-                height: '24px',
-                width: 'auto',
-                objectFit: 'contain',
-              }}
-            />
-          </a>
-        </div>
-      </footer>
     </div>
   );
 };
