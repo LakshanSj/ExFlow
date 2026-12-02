@@ -189,7 +189,15 @@ function LiveAudioMobileButton() {
   );
 }
 
-export function MapPage() {
+export interface ScopedExhibitionMapProps {
+  exhibitionId: string;
+  exhibitionTitle: string;
+  stores: StoreType[];
+  nodes: NavigationNode[];
+  edges: NavigationEdge[];
+}
+
+export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibitionMapProps }) {
   const navigate = useNavigate();
   const { profile } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -477,11 +485,22 @@ export function MapPage() {
       }
     };
 
-  }, [profile?.role]);
+  }, [profile?.role, scopedExhibition?.exhibitionId, scopedExhibition?.stores.length, scopedExhibition?.nodes.length]);
 
   async function loadNavigationResources() {
     try {
       setLoading(true);
+
+      if (scopedExhibition) {
+        activeStoresAssign: {
+          const normalizedNodes = normalizeNavigationNodes(scopedExhibition.nodes);
+          setStores(scopedExhibition.stores);
+          setNodes(normalizedNodes);
+          setEdges(scopedExhibition.edges);
+          break activeStoresAssign;
+        }
+        return;
+      }
 
       const isPrivileged = profile?.role === 'admin' || profile?.role === 'store_admin';
       const cached = !isPrivileged ? sessionStorage.getItem(NAV_RESOURCES_CACHE_KEY) : null;

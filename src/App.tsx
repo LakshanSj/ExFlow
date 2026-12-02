@@ -3,6 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import { AuthProvider } from './contexts/AuthContext';
 import { LiveBroadcastProvider } from './contexts/LiveBroadcastContext';
 import { NetworkProvider } from './contexts/NetworkContext';
+import { VisitorExhibitionProvider } from './contexts/VisitorExhibitionContext';
+import { ExhibitionVisitorLayout } from './components/layout/ExhibitionVisitorLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { RealtimeAnnouncements } from './components/RealtimeAnnouncements';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
@@ -50,7 +52,13 @@ const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.H
 const StoreDirectoryPage = lazy(() => import('./pages/StoreDirectoryPage').then(m => ({ default: m.StoreDirectoryPage })));
 const StoreDetailPage = lazy(() => import('./pages/StoreDetailPage').then(m => ({ default: m.StoreDetailPage })));
 const ExhibitionDirectoryPage = lazy(() => import('./pages/ExhibitionDirectoryPage').then(m => ({ default: m.ExhibitionDirectoryPage })));
-const ExhibitionDetailPage = lazy(() => import('./pages/ExhibitionDetailPage').then(m => ({ default: m.ExhibitionDetailPage })));
+const ExhibitionHomePage = lazy(() => import('./pages/exhibition/ExhibitionHomePage').then(m => ({ default: m.ExhibitionHomePage })));
+const ExhibitionEventsPage = lazy(() => import('./pages/exhibition/ExhibitionEventsPage').then(m => ({ default: m.ExhibitionEventsPage })));
+const ExhibitionExhibitorsPage = lazy(() => import('./pages/exhibition/ExhibitionExhibitorsPage').then(m => ({ default: m.ExhibitionExhibitorsPage })));
+const ExhibitionBoothsPage = lazy(() => import('./pages/exhibition/ExhibitionBoothsPage').then(m => ({ default: m.ExhibitionBoothsPage })));
+const ExhibitionMapPage = lazy(() => import('./pages/exhibition/ExhibitionMapPage').then(m => ({ default: m.ExhibitionMapPage })));
+const ExhibitionFacilitiesPage = lazy(() => import('./pages/exhibition/ExhibitionFacilitiesPage').then(m => ({ default: m.ExhibitionFacilitiesPage })));
+const ExhibitionAnnouncementsPage = lazy(() => import('./pages/exhibition/ExhibitionAnnouncementsPage').then(m => ({ default: m.ExhibitionAnnouncementsPage })));
 const MapPage = lazy(() => import('./pages/MapPage').then(m => ({ default: m.MapPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then(m => ({ default: m.SearchPage })));
 const ExhibitorPortalPage = lazy(() => import('./pages/exhibitor/ExhibitorPortalPage').then(m => ({ default: m.ExhibitorPortalPage })));
@@ -108,8 +116,38 @@ function App() {
               <Route path="/map3d" element={<Navigate to="/map" replace />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/exhibitions" element={<ExhibitionDirectoryPage />} />
-              <Route path="/exhibitions/:id" element={<ExhibitionDetailPage />} />
-              <Route path="/e/:slug" element={<ExhibitionDetailPage />} />
+              <Route
+                path="/exhibitions/:slug"
+                element={
+                  <VisitorExhibitionProvider>
+                    <ExhibitionVisitorLayout />
+                  </VisitorExhibitionProvider>
+                }
+              >
+                <Route index element={<ExhibitionHomePage />} />
+                <Route path="events" element={<ExhibitionEventsPage />} />
+                <Route path="exhibitors" element={<ExhibitionExhibitorsPage />} />
+                <Route path="booths" element={<ExhibitionBoothsPage />} />
+                <Route path="map" element={<ExhibitionMapPage />} />
+                <Route path="facilities" element={<ExhibitionFacilitiesPage />} />
+                <Route path="announcements" element={<ExhibitionAnnouncementsPage />} />
+              </Route>
+              <Route
+                path="/e/:slug"
+                element={
+                  <VisitorExhibitionProvider>
+                    <ExhibitionVisitorLayout />
+                  </VisitorExhibitionProvider>
+                }
+              >
+                <Route index element={<ExhibitionHomePage />} />
+                <Route path="events" element={<ExhibitionEventsPage />} />
+                <Route path="exhibitors" element={<ExhibitionExhibitorsPage />} />
+                <Route path="booths" element={<ExhibitionBoothsPage />} />
+                <Route path="map" element={<ExhibitionMapPage />} />
+                <Route path="facilities" element={<ExhibitionFacilitiesPage />} />
+                <Route path="announcements" element={<ExhibitionAnnouncementsPage />} />
+              </Route>
               <Route path="/stores" element={<StoreDirectoryPage />} />
               <Route path="/stores/:id" element={<StoreDetailPage />} />
 

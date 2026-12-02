@@ -21,9 +21,9 @@ describe('exhibitionSlug', () => {
   it('generates canonical public path and URL', () => {
     const slug = getExhibitionSlug(sample[0]);
     expect(slug).toBe('colombo-tech-expo-2026--12345678');
-    expect(getExhibitionPublicPath(sample[0])).toBe('/e/colombo-tech-expo-2026--12345678');
+    expect(getExhibitionPublicPath(sample[0])).toBe('/exhibitions/colombo-tech-expo-2026--12345678');
     expect(getCanonicalExhibitionUrl(sample[0], 'https://example.com')).toBe(
-      'https://example.com/e/colombo-tech-expo-2026--12345678'
+      'https://example.com/exhibitions/colombo-tech-expo-2026--12345678'
     );
   });
 

@@ -122,7 +122,7 @@ describe('Public URL & QR Slug Isolation', () => {
     expect(pathA).not.toBe(pathB);
     expect(getCanonicalExhibitionUrl(EX_ALPHA, 'https://exflow.app')).toBe(`https://exflow.app${pathA}`);
 
-    const slugA = pathA.replace('/e/', '');
+    const slugA = pathA.replace('/exhibitions/', '');
     const matched = findExhibitionBySlugOrId([EX_ALPHA, EX_BETA], slugA);
     expect(matched?.id).toBe(EX_ALPHA.id);
   });
