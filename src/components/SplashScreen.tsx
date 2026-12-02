@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import defaultInvexLogo from '../pics/logo.png';
+import defaultPlatformLogo from '../pics/logo.png';
 import defaultPartnerLogo from '../pics/partner.png';
 import defaultPartner2Logo from '../pics/partner2.png';
 import './SplashScreen.css';
@@ -17,7 +17,7 @@ interface SplashScreenProps {
   /**
    * Optional custom logo URLs
    */
-  invexLogoUrl?: string;
+  platformLogoUrl?: string;
   partner1Url?: string;
   partner2Url?: string;
 }
@@ -39,7 +39,7 @@ interface MistParticle {
 export const SplashScreen: React.FC<SplashScreenProps> = ({
   durationSeconds = 4.5,
   onDismiss,
-  invexLogoUrl = defaultInvexLogo,
+  platformLogoUrl = defaultPlatformLogo,
   partner1Url = defaultPartnerLogo,
   partner2Url = defaultPartner2Logo,
 }) => {
@@ -279,13 +279,13 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
       {/* Foreground Interactive Content */}
       <div className="splash-content" onClick={(e) => e.stopPropagation()}>
-        {/* Above: INVEX Logo */}
+        {/* Above: Platform Logo */}
         <header className="splash-header">
           <div className="splash-invex-logo-wrap">
             <div className="splash-invex-aura" aria-hidden="true" />
             <img
-              src={invexLogoUrl}
-              alt="INVEX 2026"
+              src={platformLogoUrl}
+              alt="ExFlow"
               className="splash-invex-logo"
             />
           </div>

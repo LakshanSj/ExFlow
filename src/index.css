@@ -5048,7 +5048,7 @@ button.home-box-link {
   transition: all 0.35s ease;
 }
 
-/* Amber/Gold glow for Left logo (INVEX) */
+/* Amber/Gold glow for Left logo */
 .partner-ribbon-logo-wrap.glow-gold::after {
   background: radial-gradient(ellipse at center, rgba(245, 158, 11, 0.65) 0%, rgba(217, 119, 6, 0.3) 50%, transparent 80%);
 }

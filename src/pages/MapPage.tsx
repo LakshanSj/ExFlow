@@ -59,58 +59,7 @@ import { isFacilityStore } from '../utils/facilities';
 import { calculateMovementBearing } from '../utils/headingUp';
 
 
-const DEFAULT_DEMO_STALLS: StoreType[] = [
-  {
-    id: 'demo-stall-1',
-    name: 'Stall #1 — Tech & AI Pavilion',
-    description: 'Robotics, AI, and smart technology showcase',
-    latitude: 6.535600,
-    longitude: 80.401200,
-    floor: '1',
-    is_active: true,
-    categories: { id: 'cat-tech', name: 'Technology', color: '#6366f1' }
-  },
-  {
-    id: 'demo-stall-2',
-    name: 'Stall #2 — Robotics & Drone Arena',
-    description: 'Autonomous drones and industrial robotics show',
-    latitude: 6.535800,
-    longitude: 80.401500,
-    floor: '1',
-    is_active: true,
-    categories: { id: 'cat-robotics', name: 'Robotics', color: '#06b6d4' }
-  },
-  {
-    id: 'demo-stall-3',
-    name: 'Stall #3 — Green Energy Expo',
-    description: 'Solar power, EVs, and clean energy solutions',
-    latitude: 6.535200,
-    longitude: 80.401400,
-    floor: '1',
-    is_active: true,
-    categories: { id: 'cat-energy', name: 'Green Energy', color: '#22c55e' }
-  },
-  {
-    id: 'demo-stall-4',
-    name: 'Stall #4 — Science & Innovation Lab',
-    description: 'Biotech, genetics, and chemistry experiments',
-    latitude: 6.535000,
-    longitude: 80.400800,
-    floor: '1',
-    is_active: true,
-    categories: { id: 'cat-science', name: 'Science & Biotech', color: '#ec4899' }
-  },
-  {
-    id: 'demo-stall-5',
-    name: 'Stall #5 — Main Food & Refreshments',
-    description: 'Beverages, snacks, and catering stalls',
-    latitude: 6.535700,
-    longitude: 80.400500,
-    floor: '1',
-    is_active: true,
-    categories: { id: 'cat-food', name: 'Food & Dining', color: '#f59e0b' }
-  }
-] as any[];
+const DEFAULT_DEMO_STALLS: StoreType[] = [];
 
 /**
  * Normalizes navigation nodes:

@@ -503,7 +503,7 @@ export function AdminExhibitionsPage() {
                   required
                   value={currentExhibition.title || ''}
                   onChange={(e) => setCurrentExhibition({ ...currentExhibition, title: e.target.value })}
-                  placeholder="e.g. Annual Invex Tech & Robotics Fair 2026"
+                  placeholder="e.g. Annual Tech & Design Expo 2026"
                 />
               </div>
 

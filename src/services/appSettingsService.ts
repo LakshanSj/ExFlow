@@ -79,7 +79,7 @@ export const DEFAULT_VIDEO_LIVES: VideoLivesConfig = {
   facebook_url: 'https://www.facebook.com',
   is_youtube_active: true,
   is_facebook_active: true,
-  title: 'INVEX 2026 Live Streams',
+  title: 'Exhibition Live Streams',
   description: 'Stream keynotes, project showcases and ceremonies live',
 };
 

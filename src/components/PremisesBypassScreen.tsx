@@ -1,6 +1,6 @@
 import React from 'react';
 import { MapPin, ExternalLink, ShieldAlert, Compass } from 'lucide-react';
-import defaultInvexLogo from '../pics/logo.png';
+import defaultPlatformLogo from '../pics/logo.png';
 import defaultPartnerLogo from '../pics/partner.png';
 import defaultPartner2Logo from '../pics/partner2.png';
 
@@ -49,7 +49,7 @@ export const PremisesBypassScreen: React.FC<PremisesBypassScreenProps> = ({
         color: '#111111',
       }}
     >
-      {/* ── Top Header: INVEX Logo ─────────────────────────── */}
+      {/* ── Top Header: Platform Logo ──────────────────────── */}
       <header
         style={{
           display: 'flex',
@@ -81,8 +81,8 @@ export const PremisesBypassScreen: React.FC<PremisesBypassScreenProps> = ({
             }}
           />
           <img
-            src={defaultInvexLogo}
-            alt="INVEX 2026"
+            src={defaultPlatformLogo}
+            alt="ExFlow"
             style={{
               height: '56px',
               width: 'auto',
