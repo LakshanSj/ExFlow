@@ -1,0 +1,363 @@
+/* ============================================================================
+   Visitor Portal Editorial Light Theme & Shell Styles
+   Warm paper canvas (#F4F3EE), crisp #111111 ink, #E9411B accent, 1px borders.
+   ============================================================================ */
+
+.visitor-shell {
+  min-height: 100vh;
+  background-color: var(--exnav-bg);
+  color: var(--exnav-ink);
+  font-family: var(--exnav-font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  position: relative;
+  z-index: 1;
+  padding-bottom: calc(76px + var(--safe-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .visitor-shell {
+    padding-bottom: 32px;
+  }
+}
+
+.visitor-container {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+
+@media (min-width: 768px) {
+  .visitor-container {
+    padding: 0 24px;
+  }
+}
+
+/* Focus visibility for keyboard accessibility (WCAG 2.2 AA) */
+.visitor-shell :focus-visible {
+  outline: 2px solid var(--exnav-ink);
+  outline-offset: 2px;
+}
+
+/* Restrained skeleton shimmer on warm paper surface */
+.exnav-skeleton {
+  background: linear-gradient(90deg,
+      #EAE8E1 0%,
+      #DFDCD2 50%,
+      #EAE8E1 100%);
+  background-size: 200% 100%;
+  animation: exnav-shimmer 1.4s ease-in-out infinite;
+  border-radius: var(--exnav-radius-md);
+}
+
+@keyframes exnav-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exnav-skeleton {
+    animation: none;
+    background: #EAE8E1;
+  }
+
+  .visitor-shell * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+.exnav-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.exnav-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Visitor Map Light Theme Scope ────────────────────────────────────────── */
+.visitor-map-theme {
+  --color-bg: #F4F3EE;
+  --color-surface: #FFFFFF;
+  --color-surface2: #EAE8E1;
+  --color-border: #D6D3CB;
+  --color-primary: #111111;
+  --color-primary-h: #262626;
+  --color-accent: #E9411B;
+  --color-success: #16A34A;
+  --color-danger: #E11D48;
+  --color-warning: #D97706;
+  --color-text: #111111;
+  --color-muted: #57534E;
+  background-color: #F4F3EE;
+  color: #111111;
+  font-family: var(--exnav-font-sans);
+}
+
+.visitor-map-theme .glass {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-color: #D6D3CB;
+  color: #111111;
+  box-shadow: 0 4px 16px rgba(17, 17, 17, 0.08);
+}
+
+.visitor-map-theme .map-topbar {
+  background: rgba(244, 243, 238, 0.96) !important;
+  border-bottom: 1px solid #D6D3CB !important;
+  color: #111111 !important;
+}
+
+.visitor-map-theme .map-mobile-bottomnav {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-top: 1px solid #D6D3CB !important;
+  color: #111111 !important;
+}
+
+.visitor-map-theme .form-input,
+.visitor-map-theme select,
+.visitor-map-theme input {
+  background-color: #FFFFFF;
+  color: #111111;
+  border-color: #D6D3CB;
+}
+
+/* ── Visitor Shell Overrides for Migrated Secondary Pages ─────────────────── */
+.visitor-shell {
+  --color-bg: #F4F3EE;
+  --color-surface: #FFFFFF;
+  --color-surface2: #EAE8E1;
+  --color-border: #D6D3CB;
+  --color-primary: #111111;
+  --color-primary-h: #262626;
+  --color-accent: #E9411B;
+  --color-success: #16A34A;
+  --color-danger: #E11D48;
+  --color-warning: #D97706;
+  --color-text: #111111;
+  --color-muted: #57534E;
+}
+
+.visitor-shell .glass {
+  background: #FFFFFF;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid #D6D3CB;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.04);
+  color: #111111;
+}
+
+.visitor-shell .profile-page {
+  min-height: auto;
+  color: #111111;
+}
+
+.visitor-shell .form-input,
+.visitor-shell .search-input,
+.visitor-shell select {
+  background: #FFFFFF;
+  border: 1px solid #D6D3CB;
+  color: #111111;
+}
+
+.visitor-shell .search-wrap {
+  background: #FFFFFF;
+  border: 1px solid #D6D3CB;
+  border-radius: 8px;
+}
+
+.visitor-shell .btn-primary {
+  background: #111111;
+  color: #FFFFFF;
+  border-color: #111111;
+}
+
+.visitor-shell .btn-primary:hover {
+  background: #262626;
+}
+
+.visitor-shell .btn-ghost {
+  color: #57534E;
+  background: transparent;
+}
+
+.visitor-shell .btn-ghost:hover {
+  background: #EAE8E1;
+  color: #111111;
+}
+
+.visitor-shell .dir-back-link,
+.visitor-shell .dir-page-desc {
+  color: #57534E;
+}
+
+.visitor-shell .dir-page-title {
+  color: #111111;
+}
+
+.visitor-shell .dir-count-badge {
+  background: #EAE8E1;
+  color: #111111;
+  border-color: #D6D3CB;
+}
+
+.visitor-shell .dir-view-btn {
+  background: #FFFFFF;
+  color: #57534E;
+  border-color: #D6D3CB;
+}
+
+.visitor-shell .dir-view-btn.active {
+  background: #111111;
+  color: #FFFFFF;
+  border-color: #111111;
+}
+
+.visitor-shell .info-row {
+  border-bottom-color: #D6D3CB;
+}
+
+/* ── Mobile Dark-Mode Leakage Prevention & Responsive Directory Fixes ───────── */
+.visitor-shell .spinner {
+  border: 2.5px solid #D6D3CB !important;
+  border-top-color: #111111 !important;
+}
+
+.visitor-shell .skeleton {
+  background: #EAE8E1 !important;
+}
+
+div.visitor-shell .dir-filter-panel,
+div.visitor-shell .ex-dir-enhanced .glass,
+div.visitor-shell .store-dir-enhanced .glass,
+div.visitor-shell .glass {
+  background: #FFFFFF !important;
+  border: 1px solid #D6D3CB !important;
+  color: #111111 !important;
+}
+
+div.visitor-shell .dir-search-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 0.75rem !important;
+  align-items: center !important;
+}
+
+div.visitor-shell .search-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 0.5rem !important;
+  padding: 0 0.75rem !important;
+  min-width: 0 !important;
+  width: 100% !important;
+  flex: 1 1 auto !important;
+  height: auto !important;
+  background: #FFFFFF !important;
+  border: 1px solid #D6D3CB !important;
+}
+
+div.visitor-shell .search-wrap .search-icon {
+  position: static !important;
+  transform: none !important;
+  color: #57534E !important;
+  flex-shrink: 0 !important;
+}
+
+div.visitor-shell .search-wrap .search-input,
+div.visitor-shell input[type="text"] {
+  border: none !important;
+  background: transparent !important;
+  color: #111111 !important;
+  padding: 0.65rem 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+
+div.visitor-shell .dir-view-btn {
+  width: auto !important;
+  min-width: 36px !important;
+  height: 36px !important;
+  padding: 0 10px !important;
+  white-space: nowrap !important;
+}
+
+div.visitor-shell .search-tab-bar {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 0.5rem !important;
+  overflow-x: visible !important;
+}
+
+div.visitor-shell .ex-status-pill {
+  background: #F4F3EE !important;
+  color: #111111 !important;
+  border: 1px solid #D6D3CB !important;
+}
+
+div.visitor-shell .ex-status-pill.active {
+  background: #111111 !important;
+  color: #FFFFFF !important;
+  border-color: #111111 !important;
+}
+
+div.visitor-shell .dir-filter-label,
+div.visitor-shell .dir-block-label {
+  color: #57534E !important;
+}
+
+/* Ensure search tabs wrap cleanly on narrow mobile screens */
+div.visitor-shell .tabs,
+div.visitor-shell .search-tabs {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 0.5rem !important;
+}
+
+@media (max-width: 768px) {
+  div.visitor-map-theme .map-topbar {
+    background: rgba(244, 243, 238, 0.96) !important;
+    border-bottom: 1px solid #D6D3CB !important;
+    color: #111111 !important;
+  }
+
+  div.visitor-map-theme .map-topbar h2,
+  div.visitor-map-theme .map-topbar button,
+  div.visitor-map-theme .map-topbar a,
+  div.visitor-map-theme .map-topbar svg {
+    color: #111111 !important;
+  }
+
+  div.visitor-map-theme .map-mobile-bottomnav {
+    background: #FFFFFF !important;
+    border-top: 1px solid #D6D3CB !important;
+    color: #111111 !important;
+  }
+
+  .visitor-map-theme .leaflet-bottom {
+    bottom: 66px !important;
+  }
+
+  .visitor-map-theme .map-zoom-badge {
+    bottom: 76px !important;
+  }
+}
+
+/* Prevent Recenter/Compass stack from overlapping Leaflet Zoom (+/-) on Desktop */
+.visitor-map-theme .map-floating-actions-stack {
+  right: 64px !important;
+}
+
+@media (max-width: 768px) {
+  .visitor-map-theme .map-floating-actions-stack {
+    right: 60px !important;
+  }
+}

@@ -1,0 +1,66 @@
+import { supabase } from './supabase';
+import { enqueueOfflineAction } from '../services/offlineStore';
+
+// In-memory throttling map to prevent crowd spamming (key -> timestamp)
+const recentEvents = new Map<string, number>();
+
+/**
+ * Log visitor engagement event (e.g. view store profile, start routing path).
+ * Never blocks navigation; queues locally when offline for later synchronization.
+ */
+export async function logAnalyticsEvent(
+  eventType: 'store_view' | 'route_calculation' | 'search_query' | 'path_deviation',
+  targetId: string | null,
+  targetName: string,
+  metadata: Record<string, any> = {}
+) {
+  // Deduplicate identical events triggered within 8 seconds by same client
+  const dedupeKey = `${eventType}:${targetId || ''}:${targetName}`;
+  const now = Date.now();
+  const lastFired = recentEvents.get(dedupeKey);
+  if (lastFired && now - lastFired < 8000) {
+    return;
+  }
+  recentEvents.set(dedupeKey, now);
+
+  // Clean old keys if map grows large
+  if (recentEvents.size > 200) {
+    for (const [k, time] of recentEvents.entries()) {
+      if (now - time > 15000) recentEvents.delete(k);
+    }
+  }
+
+  // Read local session without making an extra network roundtrip
+  let userId: string | null = null;
+  try {
+    const sessionStr = localStorage.getItem('sb-' + (import.meta.env.VITE_SUPABASE_URL?.split('//')[1]?.split('.')[0] || '') + '-auth-token');
+    if (sessionStr) {
+      const parsed = JSON.parse(sessionStr);
+      userId = parsed?.user?.id || null;
+    }
+  } catch {
+    // ignore
+  }
+
+  const payload = {
+    event_type: eventType,
+    target_id: targetId || null,
+    target_name: targetName,
+    metadata,
+    user_id: userId,
+  };
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOfflineAction({ dedupeKey, kind: 'analytics_event', payload });
+    return;
+  }
+
+  try {
+    const { error } = await supabase.from('analytics_events').insert(payload);
+    if (error) {
+      enqueueOfflineAction({ dedupeKey, kind: 'analytics_event', payload });
+    }
+  } catch {
+    enqueueOfflineAction({ dedupeKey, kind: 'analytics_event', payload });
+  }
+}
