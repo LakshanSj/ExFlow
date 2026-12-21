@@ -1,12 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
+  PERMISSION_TEMPLATES,
   canUserAccessExhibition,
   canUserManageExhibition,
+  detectPermissionTemplate,
   getEffectiveExhibitionStatus,
   hasExhibitionPermission,
   isExhibitionArchived,
   isExhibitionPubliclyVisible,
   isExhibitionUpcoming,
+  normalizeExhibitionRole,
 } from '../exhibitionPermissions';
 import { getCanonicalExhibitionUrl, getExhibitionPublicPath, findExhibitionBySlugOrId } from '../exhibitionSlug';
 import type { Exhibition, ExhibitionMember, OrganizationMember } from '../../lib/supabase';
@@ -29,7 +32,7 @@ const EX_ALPHA: Exhibition = {
   organization_id: ORG_ID,
   venue_id: VENUE_ID,
   status: 'published',
-  created_by: 'org-admin-1',
+  created_by: 'global-admin-1',
   created_at: '2026-12-01T00:00:00Z',
   updated_at: '2026-12-01T00:00:00Z',
 };
@@ -65,13 +68,14 @@ describe('Multi-Exhibition Lifecycle & Visibility', () => {
   });
 });
 
-describe('Multi-Exhibition Access Control & Team Permissions', () => {
+describe('Simplified 3-Role RBAC & Permission Templates', () => {
   const orgMembers: OrganizationMember[] = [
     {
       id: 'om-1',
       organization_id: ORG_ID,
-      user_id: 'org-admin-1',
-      role: 'org_admin',
+      user_id: 'org-member-only',
+      role: 'member',
+      status: 'active',
       created_at: '2026-12-01T00:00:00Z',
     },
   ];
@@ -80,9 +84,10 @@ describe('Multi-Exhibition Access Control & Team Permissions', () => {
     {
       id: 'em-1',
       exhibition_id: EX_ALPHA.id,
-      user_id: 'manager-alpha',
-      role: 'manager',
-      permissions: ['overview', 'exhibitors'],
+      user_id: 'ex-admin-alpha',
+      role: 'exhibition_admin',
+      permissions: ['overview'],
+      status: 'active',
       created_at: '2026-12-01T00:00:00Z',
     },
     {
@@ -90,28 +95,82 @@ describe('Multi-Exhibition Access Control & Team Permissions', () => {
       exhibition_id: EX_ALPHA.id,
       user_id: 'staff-alpha',
       role: 'staff',
-      permissions: ['overview', 'announcements'],
+      permissions: {
+        overview: ['view'],
+        announcements: ['view', 'edit'],
+      },
+      status: 'active',
+      created_at: '2026-12-01T00:00:00Z',
+    },
+    // Same user has different role & permissions on EX_BETA
+    {
+      id: 'em-3',
+      exhibition_id: EX_BETA.id,
+      user_id: 'ex-admin-alpha',
+      role: 'staff',
+      permissions: ['analytics'],
+      status: 'active',
+      created_at: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'em-4',
+      exhibition_id: EX_ALPHA.id,
+      user_id: 'suspended-staff',
+      role: 'staff',
+      permissions: ['overview', 'exhibitors'],
+      status: 'suspended',
       created_at: '2026-12-01T00:00:00Z',
     },
   ];
 
-  it('allows org_admin to access and manage all exhibitions in their organization', () => {
-    expect(canUserAccessExhibition('org-admin-1', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(true);
-    expect(canUserManageExhibition('org-admin-1', 'visitor', orgMembers, exMembers, EX_BETA)).toBe(true);
+  it('allows global Administrator (admin) to access and manage all exhibitions and actions', () => {
+    expect(canUserAccessExhibition('global-admin-1', 'admin', orgMembers, exMembers, EX_ALPHA)).toBe(true);
+    expect(canUserManageExhibition('global-admin-1', 'admin', orgMembers, exMembers, EX_BETA)).toBe(true);
+    expect(hasExhibitionPermission('global-admin-1', 'admin', orgMembers, exMembers, EX_BETA, 'team', 'manage')).toBe(true);
   });
 
-  it('blocks exhibition managers from accessing exhibitions they are not assigned to', () => {
-    expect(canUserAccessExhibition('manager-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(true);
-    expect(canUserManageExhibition('manager-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(true);
-
-    expect(canUserAccessExhibition('manager-alpha', 'visitor', orgMembers, exMembers, EX_BETA)).toBe(false);
-    expect(canUserManageExhibition('manager-alpha', 'visitor', orgMembers, exMembers, EX_BETA)).toBe(false);
+  it('grants Exhibition Admin full access only to their assigned exhibition', () => {
+    expect(canUserAccessExhibition('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(true);
+    expect(canUserManageExhibition('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(true);
+    expect(hasExhibitionPermission('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'team', 'manage')).toBe(true);
   });
 
-  it('enforces granular permissions for exhibition staff', () => {
-    expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'announcements')).toBe(true);
+  it('keeps multi-exhibition memberships independent for the same user', () => {
+    // ex-admin-alpha is only staff with ['analytics'] on EX_BETA
+    expect(canUserAccessExhibition('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_BETA)).toBe(true);
+    expect(canUserManageExhibition('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_BETA)).toBe(false);
+    expect(hasExhibitionPermission('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_BETA, 'analytics', 'view')).toBe(true);
+    expect(hasExhibitionPermission('ex-admin-alpha', 'visitor', orgMembers, exMembers, EX_BETA, 'team')).toBe(false);
+  });
+
+  it('blocks plain organization members and visitors from exhibition workspaces without exhibition membership', () => {
+    expect(canUserAccessExhibition('org-member-only', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(false);
+    expect(canUserAccessExhibition('random-visitor', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(false);
+    expect(canUserAccessExhibition('exhibitor-1', 'store_admin', orgMembers, exMembers, EX_ALPHA)).toBe(false);
+  });
+
+  it('enforces group and action-level permissions for Exhibition Staff', () => {
+    expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'announcements', 'view')).toBe(true);
+    expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'announcements', 'edit')).toBe(true);
+    expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'announcements', 'delete')).toBe(false);
     expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_ALPHA, 'team')).toBe(false);
     expect(hasExhibitionPermission('staff-alpha', 'visitor', orgMembers, exMembers, EX_BETA, 'overview')).toBe(false);
+  });
+
+  it('denies access when exhibition membership is suspended', () => {
+    expect(canUserAccessExhibition('suspended-staff', 'visitor', orgMembers, exMembers, EX_ALPHA)).toBe(false);
+    expect(hasExhibitionPermission('suspended-staff', 'visitor', orgMembers, exMembers, EX_ALPHA, 'exhibitors')).toBe(false);
+  });
+
+  it('normalizes legacy manager role to staff and detects all permission templates', () => {
+    expect(normalizeExhibitionRole('manager')).toBe('staff');
+    expect(normalizeExhibitionRole('exhibition_admin')).toBe('exhibition_admin');
+    expect(normalizeExhibitionRole('staff')).toBe('staff');
+
+    for (const tpl of PERMISSION_TEMPLATES) {
+      expect(detectPermissionTemplate(tpl.permissions)).toBe(tpl.id);
+    }
+    expect(detectPermissionTemplate(['overview', 'qr'])).toBe('custom');
   });
 });
 

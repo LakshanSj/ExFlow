@@ -41,9 +41,6 @@ interface MapViewProps {
   outdoorSegmentCount?: number;
   tourStops?: Store[];
   visitedStallIds?: string[];
-  showSchoolBoundary?: boolean;
-  boundaryCenter?: { lat: number; lng: number };
-  boundaryRadius?: number;
   headingUpMode?: boolean;
   onPannedChange?: (isPanned: boolean) => void;
   recenterTrigger?: number;
@@ -67,9 +64,6 @@ export function MapView({
   outdoorSegmentCount = 0,
   tourStops = [],
   visitedStallIds = [],
-  showSchoolBoundary = true,
-  boundaryCenter,
-  boundaryRadius,
   headingUpMode = false,
   onPannedChange,
   recenterTrigger = 0,
@@ -128,7 +122,6 @@ export function MapView({
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.FeatureGroup | null>(null);
   const meshLayerRef = useRef<L.FeatureGroup | null>(null);
-  const boundaryLayerRef = useRef<L.FeatureGroup | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   // Tracks the last destination node ID whose bounds we fitted, so we only
@@ -331,9 +324,6 @@ export function MapView({
     const meshLayer = L.featureGroup().addTo(newMap);
     meshLayerRef.current = meshLayer;
 
-    const boundaryLayer = L.featureGroup().addTo(newMap);
-    boundaryLayerRef.current = boundaryLayer;
-
     setMap(newMap);
 
     // Clean up on unmount
@@ -353,43 +343,9 @@ export function MapView({
       markersLayerRef.current = null;
       routeLayerRef.current = null;
       meshLayerRef.current = null;
-      if (boundaryLayerRef.current) {
-        boundaryLayerRef.current.remove();
-        boundaryLayerRef.current = null;
-      }
       tileLayerRef.current = null;
     };
   }, []); // Run once on mount only — do NOT include lat/lng/zoom here
-
-  // ── School Campus Boundary Layer ─────────────────────────────
-  useEffect(() => {
-    if (!map) return;
-    if (!boundaryLayerRef.current) {
-      boundaryLayerRef.current = L.featureGroup().addTo(map);
-    }
-    boundaryLayerRef.current.clearLayers();
-
-    if (showSchoolBoundary) {
-      // Subtle geofence circle around premises center
-      if (boundaryCenter && boundaryRadius) {
-        const geofenceCircle = L.circle([boundaryCenter.lat, boundaryCenter.lng], {
-          radius: boundaryRadius,
-          color: '#06b6d4',
-          weight: 2,
-          opacity: 0.6,
-          dashArray: '6, 6',
-          fillColor: '#06b6d4',
-          fillOpacity: 0.04,
-        });
-        geofenceCircle.bindTooltip(`🌐 Venue Geofence (${Math.round(boundaryRadius)}m)`, {
-          permanent: false,
-          direction: 'top',
-          className: 'school-boundary-tooltip',
-        });
-        boundaryLayerRef.current.addLayer(geofenceCircle);
-      }
-    }
-  }, [map, showSchoolBoundary, boundaryCenter, boundaryRadius]);
 
   // 2. Tile Layer Theme Manager
   useEffect(() => {
@@ -407,8 +363,8 @@ export function MapView({
         : TILE_SOURCES.street);
 
     const tileLayer = L.tileLayer(url, {
-      maxZoom: 20,
-      maxNativeZoom: 20,
+      maxZoom: 21,
+      maxNativeZoom: 21,
       className: (theme === 'dark' && tileMode !== 'satellite') ? 'map-tiles-dark' : '',
       subdomains: tileMode === 'satellite' ? ['0', '1', '2', '3'] : ['a', 'b', 'c'],
     });

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase, type Profile } from '../lib/supabase';
+import { fetchExhibitionAssignments } from '../services/exhibitionAssignmentService';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -21,42 +22,58 @@ export function ProtectedRoute({
 }: ProtectedRouteProps) {
   const { user, profile, loading } = useAuth();
   const location = useLocation();
-  const [checkingMembership, setCheckingMembership] = useState(false);
+  const [checkedUserId, setCheckedUserId] = useState<string | null>(null);
   const [hasOrgOrExMembership, setHasOrgOrExMembership] = useState(false);
 
+  const needsOrganizerCheck = Boolean(
+    allowOrganizerAccess && user && !user.is_anonymous && profile?.role !== 'admin'
+  );
+
   useEffect(() => {
-    if (!allowOrganizerAccess || !user || user.is_anonymous || profile?.role === 'admin') {
-      setHasOrgOrExMembership(false);
-      setCheckingMembership(false);
+    if (!needsOrganizerCheck || !user) {
       return;
     }
 
     let cancelled = false;
-    setCheckingMembership(true);
     Promise.all([
-      supabase.from('organization_members').select('id').eq('user_id', user.id).limit(1),
-      supabase.from('exhibition_members').select('id').eq('user_id', user.id).limit(1),
+      supabase
+        .from('organization_members')
+        .select('id, role, status')
+        .eq('user_id', user.id),
+      supabase
+        .from('exhibition_members')
+        .select('id, status')
+        .eq('user_id', user.id),
+      fetchExhibitionAssignments().catch(() => ({} as Record<string, string[]>)),
     ])
-      .then(([orgRes, exRes]) => {
+      .then(([orgRes, exRes, legacyAssignments]) => {
         if (cancelled) return;
-        const hasAccess =
-          (orgRes.data && orgRes.data.length > 0) ||
-          (exRes.data && exRes.data.length > 0);
-        setHasOrgOrExMembership(Boolean(hasAccess));
+        const hasOrg = (orgRes.data || []).some(
+          (m: { role?: string; status?: string | null }) =>
+            (!m.status || m.status === 'active') && m.role === 'admin'
+        );
+        const hasEx = (exRes.data || []).some(
+          (m: { status?: string | null }) => !m.status || m.status === 'active'
+        );
+        const hasLegacy = (legacyAssignments[user.id]?.length ?? 0) > 0;
+        setHasOrgOrExMembership(Boolean(hasOrg || hasEx || hasLegacy));
+        setCheckedUserId(user.id);
       })
       .catch(() => {
-        if (!cancelled) setHasOrgOrExMembership(false);
-      })
-      .finally(() => {
-        if (!cancelled) setCheckingMembership(false);
+        if (!cancelled) {
+          setHasOrgOrExMembership(false);
+          setCheckedUserId(user.id);
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [allowOrganizerAccess, user, profile?.role]);
+  }, [needsOrganizerCheck, user]);
 
-  if (loading || checkingMembership) {
+  const isCheckingMembership = Boolean(needsOrganizerCheck && user && checkedUserId !== user.id);
+
+  if (loading || isCheckingMembership) {
     return (
       <div
         style={{

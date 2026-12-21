@@ -63,13 +63,14 @@ export interface Organization {
   updated_at: string;
 }
 
-export type OrgRole = 'org_admin' | 'exhibition_manager' | 'exhibition_staff';
+export type OrgRole = 'admin' | 'member' | 'org_admin';
 
 export interface OrganizationMember {
   id: string;
   organization_id: string;
   user_id: string;
   role: OrgRole;
+  status?: 'active' | 'suspended' | 'invited';
   created_at: string;
 }
 
@@ -108,12 +109,31 @@ export type ExhibitionPermission =
   | 'settings'
   | 'team';
 
+export type PermissionAction =
+  | 'view'
+  | 'create'
+  | 'edit'
+  | 'delete'
+  | 'publish'
+  | 'manage';
+
+export type ExhibitionRole = 'exhibition_admin' | 'staff';
+
+export type PermissionTemplateId =
+  | 'manager_profile'
+  | 'content_manager'
+  | 'map_manager'
+  | 'visitor_operations'
+  | 'analytics_viewer'
+  | 'custom';
+
 export interface ExhibitionMember {
   id: string;
   exhibition_id: string;
   user_id: string;
-  role: 'manager' | 'staff';
-  permissions: ExhibitionPermission[];
+  role: ExhibitionRole | 'manager';
+  permissions: ExhibitionPermission[] | Partial<Record<ExhibitionPermission, PermissionAction[]>>;
+  status?: 'active' | 'suspended' | 'invited';
   created_at: string;
 }
 

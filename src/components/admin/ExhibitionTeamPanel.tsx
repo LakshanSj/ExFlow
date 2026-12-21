@@ -1,13 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Shield, Plus, Trash2, CheckCircle2 } from 'lucide-react';
+import { Shield, Plus, Trash2, CheckCircle2, Edit2 } from 'lucide-react';
 import {
   supabase,
   type ExhibitionMember,
   type ExhibitionPermission,
+  type ExhibitionRole,
+  type PermissionTemplateId,
   type Profile,
 } from '../../lib/supabase';
 import { useExhibition } from '../../contexts/ExhibitionContext';
-import { ALL_EXHIBITION_PERMISSIONS } from '../../utils/exhibitionPermissions';
+import {
+  ALL_EXHIBITION_PERMISSIONS,
+  PERMISSION_GROUP_META,
+  PERMISSION_TEMPLATES,
+  detectPermissionTemplate,
+  extractPermissionList,
+  normalizeExhibitionRole,
+} from '../../utils/exhibitionPermissions';
 
 interface MemberWithProfile extends ExhibitionMember {
   profile?: Pick<Profile, 'id' | 'name' | 'email'> | null;
@@ -18,15 +27,19 @@ export function ExhibitionTeamPanel() {
   const [members, setMembers] = useState<MemberWithProfile[]>([]);
   const [allProfiles, setAllProfiles] = useState<Pick<Profile, 'id' | 'name' | 'email'>[]>([]);
   const [selectedUserId, setSelectedUserId] = useState('');
-  const [role, setRole] = useState<'manager' | 'staff'>('staff');
-  const [permissions, setPermissions] = useState<ExhibitionPermission[]>([
-    'overview',
-    'exhibitors',
-    'schedule',
-    'announcements',
-  ]);
+  const [role, setRole] = useState<ExhibitionRole>('staff');
+  const [templateId, setTemplateId] = useState<PermissionTemplateId>('content_manager');
+  const [permissions, setPermissions] = useState<ExhibitionPermission[]>(
+    PERMISSION_TEMPLATES.find((t) => t.id === 'content_manager')?.permissions || [
+      'overview',
+      'exhibitors',
+      'schedule',
+      'announcements',
+    ]
+  );
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadTeam = async () => {
     if (!selectedExhibition) {
@@ -56,6 +69,7 @@ export function ExhibitionTeamPanel() {
         setMembers(
           (memRes.data as ExhibitionMember[]).map((m) => ({
             ...m,
+            role: normalizeExhibitionRole(m.role),
             profile: profMap.get(m.user_id) || null,
           }))
         );
@@ -73,7 +87,8 @@ export function ExhibitionTeamPanel() {
 
   const handleAssignMember = async () => {
     if (!selectedUserId || !canManageSelected) return;
-    const finalPerms = role === 'manager' ? ALL_EXHIBITION_PERMISSIONS : permissions;
+    setErrorMsg(null);
+    const finalPerms = role === 'exhibition_admin' ? ALL_EXHIBITION_PERMISSIONS : permissions;
 
     const { error } = await supabase.from('exhibition_members').upsert(
       {
@@ -81,16 +96,29 @@ export function ExhibitionTeamPanel() {
         user_id: selectedUserId,
         role,
         permissions: finalPerms,
+        status: 'active',
       },
       { onConflict: 'exhibition_id,user_id' }
     );
 
-    if (!error) {
-      setSelectedUserId('');
-      setToast('Exhibition team assignment saved.');
-      setTimeout(() => setToast(null), 3000);
-      loadTeam();
+    if (error) {
+      setErrorMsg(error.message || 'Failed to save exhibition team assignment.');
+      return;
     }
+
+    setSelectedUserId('');
+    setToast('Exhibition team assignment saved.');
+    setTimeout(() => setToast(null), 3000);
+    loadTeam();
+  };
+
+  const handleEditMember = (m: MemberWithProfile) => {
+    const normalizedRole = normalizeExhibitionRole(m.role);
+    const perms = extractPermissionList(m.permissions);
+    setSelectedUserId(m.user_id);
+    setRole(normalizedRole);
+    setPermissions(perms.length > 0 ? perms : ['overview']);
+    setTemplateId(detectPermissionTemplate(perms));
   };
 
   const handleRemoveMember = async (memberId: string) => {
@@ -99,10 +127,30 @@ export function ExhibitionTeamPanel() {
     loadTeam();
   };
 
+  const handleTemplateChange = (nextTpl: PermissionTemplateId) => {
+    if (nextTpl === 'custom') {
+      setTemplateId('custom');
+      return;
+    }
+    if (
+      templateId === 'custom' &&
+      !window.confirm('Overwrite your customized permissions with this template?')
+    ) {
+      return;
+    }
+    const tpl = PERMISSION_TEMPLATES.find((t) => t.id === nextTpl);
+    if (tpl) {
+      setTemplateId(tpl.id);
+      setPermissions([...tpl.permissions]);
+    }
+  };
+
   const togglePerm = (perm: ExhibitionPermission) => {
-    setPermissions((prev) =>
-      prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
-    );
+    const next = permissions.includes(perm)
+      ? permissions.filter((p) => p !== perm)
+      : [...permissions, perm];
+    setPermissions(next);
+    setTemplateId(detectPermissionTemplate(next));
   };
 
   return (
@@ -115,7 +163,7 @@ export function ExhibitionTeamPanel() {
               Exhibition Team &amp; Permissions — {selectedExhibition.title}
             </h2>
             <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--admin-text-muted)' }}>
-              Assign Exhibition Managers (full access to this exhibition) or Staff with scoped feature permissions.
+              Assign Exhibition Admins (full access to this exhibition) or Exhibition Staff with permission templates.
             </p>
           </div>
         </div>
@@ -128,9 +176,15 @@ export function ExhibitionTeamPanel() {
         </div>
       )}
 
+      {errorMsg && (
+        <div className="alert alert-error" style={{ marginBottom: '0.85rem' }}>
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {canManageSelected && (
         <div style={{ padding: '0.9rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB', marginBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1.4fr) minmax(140px, 0.8fr) auto', gap: '0.6rem', alignItems: 'center' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1.4fr) minmax(160px, 0.9fr) auto', gap: '0.6rem', alignItems: 'center' }}>
             <select
               className="admin-input"
               value={selectedUserId}
@@ -148,11 +202,11 @@ export function ExhibitionTeamPanel() {
             <select
               className="admin-input"
               value={role}
-              onChange={(e) => setRole(e.target.value as 'manager' | 'staff')}
+              onChange={(e) => setRole(e.target.value as ExhibitionRole)}
               aria-label="Select exhibition role"
             >
               <option value="staff">Exhibition Staff</option>
-              <option value="manager">Exhibition Manager</option>
+              <option value="exhibition_admin">Exhibition Admin</option>
             </select>
 
             <button
@@ -162,29 +216,51 @@ export function ExhibitionTeamPanel() {
               disabled={!selectedUserId}
             >
               <Plus size={14} />
-              Assign
+              Save Member
             </button>
           </div>
 
           {role === 'staff' && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E', marginRight: '0.25rem' }}>
-                Staff Permissions:
-              </span>
-              {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
-                const active = permissions.includes(perm);
-                return (
-                  <button
-                    key={perm}
-                    type="button"
-                    onClick={() => togglePerm(perm)}
-                    className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
-                    style={{ textTransform: 'capitalize' }}
-                  >
-                    {perm}
-                  </button>
-                );
-              })}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E' }}>
+                  Permission Template:
+                </span>
+                <select
+                  className="admin-input"
+                  style={{ maxWidth: '340px', padding: '0.35rem 0.6rem', fontSize: '0.8rem' }}
+                  value={templateId}
+                  onChange={(e) => handleTemplateChange(e.target.value as PermissionTemplateId)}
+                  aria-label="Select staff permission template"
+                >
+                  {PERMISSION_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} — {tpl.description}
+                    </option>
+                  ))}
+                  <option value="custom">Custom — Individually configured permissions</option>
+                </select>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E', marginRight: '0.25rem' }}>
+                  Staff Permissions:
+                </span>
+                {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
+                  const active = permissions.includes(perm);
+                  return (
+                    <button
+                      key={perm}
+                      type="button"
+                      onClick={() => togglePerm(perm)}
+                      className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                      title={PERMISSION_GROUP_META[perm].description}
+                    >
+                      {PERMISSION_GROUP_META[perm].label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -194,50 +270,75 @@ export function ExhibitionTeamPanel() {
         <div style={{ fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>Loading exhibition team...</div>
       ) : members.length === 0 ? (
         <div style={{ fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>
-          No exhibition-specific team members assigned yet. Organization Admins have full access automatically.
+          No exhibition-specific team members assigned yet. Global Administrators have full access automatically.
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {members.map((m) => (
-            <div
-              key={m.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '0.6rem',
-                padding: '0.65rem 0.85rem',
-                borderRadius: '6px',
-                border: '1px solid #D6D3CB',
-                background: '#FFFFFF',
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
-                  {m.profile?.name || m.user_id}{' '}
-                  <span style={{ fontWeight: 500, color: 'var(--admin-text-muted)', fontSize: '0.78rem' }}>
-                    ({m.profile?.email || 'No email'})
-                  </span>
+          {members.map((m) => {
+            const normalizedRole = normalizeExhibitionRole(m.role);
+            const perms = extractPermissionList(m.permissions);
+            const tplId = normalizedRole === 'staff' ? detectPermissionTemplate(perms) : null;
+            const tplLabel = tplId
+              ? PERMISSION_TEMPLATES.find((t) => t.id === tplId)?.name || 'Custom'
+              : null;
+            return (
+              <div
+                key={m.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.6rem',
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '6px',
+                  border: '1px solid #D6D3CB',
+                  background: '#FFFFFF',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+                    {m.profile?.name || m.user_id}{' '}
+                    <span style={{ fontWeight: 500, color: 'var(--admin-text-muted)', fontSize: '0.78rem' }}>
+                      ({m.profile?.email || 'No email'})
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: '#57534E', marginTop: '0.15rem' }}>
+                    Role:{' '}
+                    <strong>
+                      {normalizedRole === 'exhibition_admin' ? 'Exhibition Admin' : 'Exhibition Staff'}
+                    </strong>
+                    {tplLabel ? ` · Template: ${tplLabel}` : ''} · Status:{' '}
+                    <strong>{m.status || 'active'}</strong> · Permissions:{' '}
+                    {normalizedRole === 'exhibition_admin'
+                      ? 'All exhibition permissions'
+                      : perms.map((p) => PERMISSION_GROUP_META[p]?.label || p).join(', ') || 'None'}
+                  </div>
                 </div>
-                <div style={{ fontSize: '0.74rem', color: '#57534E', marginTop: '0.15rem' }}>
-                  Role: <strong>{m.role === 'manager' ? 'Exhibition Manager' : 'Exhibition Staff'}</strong> · Permissions:{' '}
-                  {(m.permissions || []).join(', ')}
-                </div>
+                {canManageSelected && (
+                  <div style={{ display: 'flex', gap: '0.35rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => handleEditMember(m)}
+                      aria-label="Edit team member"
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      style={{ color: '#DC2626' }}
+                      onClick={() => handleRemoveMember(m.id)}
+                      aria-label="Remove team member"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                )}
               </div>
-              {canManageSelected && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-xs"
-                  style={{ color: '#DC2626' }}
-                  onClick={() => handleRemoveMember(m.id)}
-                  aria-label="Remove team member"
-                >
-                  <Trash2 size={13} />
-                </button>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

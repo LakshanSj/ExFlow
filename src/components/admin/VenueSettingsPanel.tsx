@@ -1,10 +1,7 @@
 import { useState } from 'react';
 import {
   DoorOpen,
-  Globe,
   Radio,
-  ShieldAlert,
-  ShieldCheck,
   Users,
   Plus,
   Trash2,
@@ -36,18 +33,6 @@ interface VenueSettingsPanelProps {
   exitGateLabel: string;
   setExitGateLabel: (v: string) => void;
   availableNodes: Array<{ id: string; label: string; floor?: string; type?: string; latitude: number; longitude: number }>;
-  premisesLat: string;
-  setPremisesLat: (v: string) => void;
-  premisesLng: string;
-  setPremisesLng: (v: string) => void;
-  premisesRadius: string;
-  setPremisesRadius: (v: string) => void;
-  schoolBoundaryEnabled: boolean;
-  onQuickToggleBoundary: (enabled: boolean) => void;
-  allowBoundaryBypass: boolean;
-  setAllowBoundaryBypass: (v: boolean) => void;
-  googleMapsUrl: string;
-  setGoogleMapsUrl: (v: string) => void;
   settingsSaving: boolean;
   onSaveSettings: (e: React.FormEvent) => void;
   liveSlots: SlotRow[];
@@ -67,14 +52,13 @@ interface VenueSettingsPanelProps {
   onSaveVisitorStats: (e: React.FormEvent) => void;
 }
 
-type SettingsTab = 'gates' | 'boundary' | 'counter' | 'totals';
+type SettingsTab = 'gates' | 'counter' | 'totals';
 
 export function VenueSettingsPanel(props: VenueSettingsPanelProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('gates');
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
     { id: 'gates', label: 'Gates & Routing', icon: <DoorOpen size={15} /> },
-    { id: 'boundary', label: 'Premises & Map', icon: <Globe size={15} /> },
     { id: 'counter', label: 'Live Counter Slots', icon: <Radio size={15} /> },
     { id: 'totals', label: 'Visitor Totals', icon: <Users size={15} /> },
   ];
@@ -177,90 +161,6 @@ export function VenueSettingsPanel(props: VenueSettingsPanelProps) {
               <button type="submit" className="btn btn-primary" disabled={props.settingsSaving}>
                 <Save size={15} />
                 {props.settingsSaving ? 'Saving...' : 'Save Gate Settings'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {activeTab === 'boundary' && (
-          <form onSubmit={props.onSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '0.75rem',
-                padding: '0.9rem 1rem',
-                borderRadius: '0.65rem',
-                border: '1px solid var(--admin-border)',
-                background: props.schoolBoundaryEnabled ? 'rgba(16, 185, 129, 0.06)' : 'rgba(245, 158, 11, 0.08)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                {props.schoolBoundaryEnabled ? (
-                  <ShieldCheck size={20} color="#047857" />
-                ) : (
-                  <ShieldAlert size={20} color="#B45309" />
-                )}
-                <div>
-                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--admin-text)' }}>
-                    Venue Premises Boundary Enforcement
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--admin-text-muted)' }}>
-                    {props.schoolBoundaryEnabled
-                      ? 'Boundary ring is visible and premises check is active.'
-                      : 'Boundary is hidden from visitor maps.'}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className={props.schoolBoundaryEnabled ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
-                disabled={props.settingsSaving}
-                onClick={() => props.onQuickToggleBoundary(!props.schoolBoundaryEnabled)}
-              >
-                {props.schoolBoundaryEnabled ? 'Disable Boundary' : 'Enable Boundary'}
-              </button>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem' }}>
-              <div className="form-group">
-                <label className="form-label">Center Latitude</label>
-                <input className="form-input" value={props.premisesLat} onChange={(e) => props.setPremisesLat(e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Center Longitude</label>
-                <input className="form-input" value={props.premisesLng} onChange={(e) => props.setPremisesLng(e.target.value)} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Radius (meters)</label>
-                <input className="form-input" type="number" value={props.premisesRadius} onChange={(e) => props.setPremisesRadius(e.target.value)} />
-              </div>
-              <div className="form-group" style={{ gridColumn: '1 / -1' }}>
-                <label className="form-label">External Google Maps Approach URL</label>
-                <input
-                  className="form-input"
-                  placeholder="https://maps.google.com/..."
-                  value={props.googleMapsUrl}
-                  onChange={(e) => props.setGoogleMapsUrl(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.84rem', color: 'var(--admin-text-secondary)', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={props.allowBoundaryBypass}
-                onChange={(e) => props.setAllowBoundaryBypass(e.target.checked)}
-              />
-              Allow remote visitors to bypass premises check for previewing the map
-            </label>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="submit" className="btn btn-primary" disabled={props.settingsSaving}>
-                <Save size={15} />
-                {props.settingsSaving ? 'Saving...' : 'Save Boundary Settings'}
               </button>
             </div>
           </form>

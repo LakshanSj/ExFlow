@@ -28,7 +28,9 @@ export function VisitorShell({
     { label: 'Exhibitions', to: '/exhibitions', icon: CalendarDays, active: pathname.startsWith('/exhibitions') || pathname.startsWith('/e/') },
     { label: 'Map', to: '/map', icon: Map, active: pathname === '/map' },
     { label: 'Directory', to: '/stores', icon: Heart, active: pathname.startsWith('/stores') },
-    { label: user ? 'Profile' : 'Sign In', to: user ? '/profile' : '/login', icon: User, active: pathname === '/profile' || pathname === '/login' },
+    user
+      ? { label: 'Profile', to: '/profile', icon: User, active: pathname === '/profile', external: false }
+      : { label: 'Sign In', to: '/admin/login', icon: User, active: false, external: true },
   ];
 
   return (
@@ -47,17 +49,26 @@ export function VisitorShell({
           <nav aria-label="Desktop visitor navigation" className="flex items-center gap-1">
             {desktopLinks.map((item) => {
               const Icon = item.icon;
+              const cls = [
+                'inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] text-[14px] font-medium no-underline transition-colors',
+                item.active
+                  ? 'bg-[#111111] text-white font-semibold'
+                  : 'text-[#57534E] hover:bg-[#EAE8E1] hover:text-[#111111]',
+              ].join(' ');
+              if ('external' in item && item.external) {
+                return (
+                  <a key={item.to + item.label} href={item.to} className={cls}>
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                  </a>
+                );
+              }
               return (
                 <Link
                   key={item.to + item.label}
                   to={item.to}
                   aria-current={item.active ? 'page' : undefined}
-                  className={[
-                    'inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] text-[14px] font-medium no-underline transition-colors',
-                    item.active
-                      ? 'bg-[#111111] text-white font-semibold'
-                      : 'text-[#57534E] hover:bg-[#EAE8E1] hover:text-[#111111]',
-                  ].join(' ')}
+                  className={cls}
                 >
                   <Icon size={15} />
                   <span>{item.label}</span>

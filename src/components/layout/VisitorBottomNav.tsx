@@ -57,12 +57,21 @@ export function VisitorBottomNav() {
       active: pathname.startsWith('/stores'),
       badge: savedCount > 0 ? savedCount : undefined,
     },
-    {
-      label: user ? 'Profile' : 'Sign In',
-      to: user ? '/profile' : '/login',
-      icon: User,
-      active: pathname === '/profile' || pathname === '/login',
-    },
+    user
+      ? {
+          label: 'Profile',
+          to: '/profile',
+          icon: User,
+          active: pathname === '/profile',
+          external: false,
+        }
+      : {
+          label: 'Sign In',
+          to: '/admin/login',
+          icon: User,
+          active: false,
+          external: true,
+        },
   ];
 
   return (
@@ -74,16 +83,12 @@ export function VisitorBottomNav() {
       <div className="grid grid-cols-5 max-w-lg mx-auto">
         {items.map((item) => {
           const Icon = item.icon;
-          return (
-            <Link
-              key={item.label}
-              to={item.to}
-              aria-current={item.active ? 'page' : undefined}
-              className={[
-                'relative flex flex-col items-center justify-center min-h-[56px] py-1.5 px-1 text-[11px] font-semibold no-underline transition-colors',
-                item.active ? 'bg-[#111111] text-white' : 'text-[#57534E] hover:text-[#111111]',
-              ].join(' ')}
-            >
+          const cls = [
+            'relative flex flex-col items-center justify-center min-h-[56px] py-1.5 px-1 text-[11px] font-semibold no-underline transition-colors',
+            item.active ? 'bg-[#111111] text-white' : 'text-[#57534E] hover:text-[#111111]',
+          ].join(' ');
+          const content = (
+            <>
               <div className="relative flex items-center justify-center w-6 h-6">
                 <Icon size={18} strokeWidth={item.active ? 2.25 : 1.9} />
                 {item.badge !== undefined && (
@@ -93,6 +98,23 @@ export function VisitorBottomNav() {
                 )}
               </div>
               <span className="mt-0.5 leading-tight">{item.label}</span>
+            </>
+          );
+          if ('external' in item && item.external) {
+            return (
+              <a key={item.label} href={item.to} className={cls}>
+                {content}
+              </a>
+            );
+          }
+          return (
+            <Link
+              key={item.label}
+              to={item.to}
+              aria-current={item.active ? 'page' : undefined}
+              className={cls}
+            >
+              {content}
             </Link>
           );
         })}

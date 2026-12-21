@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Edit2, Trash2, Search, Check, Navigation2, Network, Link2, RefreshCw, ShieldCheck, ShieldAlert, MapPin, Upload, Download, QrCode, Crosshair, Radio } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, Check, Navigation2, Network, Link2, RefreshCw, MapPin, Upload, Download, QrCode, Crosshair, Radio } from 'lucide-react';
 import { supabase, type NavigationNode, type NavigationEdge, type Store, type NodeType } from '../../lib/supabase';
 import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
@@ -21,8 +21,6 @@ export function AdminNodesPage() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'editor' | 'nodes' | 'edges'>('editor');
-  const [schoolBoundaryEnabled, setSchoolBoundaryEnabled] = useState(true);
-  const [togglingBoundary, setTogglingBoundary] = useState(false);
 
   // Modals state
   const [isNodeModalOpen, setIsNodeModalOpen] = useState(false);
@@ -213,7 +211,7 @@ export function AdminNodesPage() {
   async function loadAllData() {
     try {
       setLoading(true);
-      const [nodesRes, edgesRes, storesRes, settingsRes] = await Promise.all([
+      const [nodesRes, edgesRes, storesRes] = await Promise.all([
         supabase.from('navigation_nodes').select('*').order('label'),
         supabase.from('navigation_edges').select(`
           *,
@@ -221,7 +219,6 @@ export function AdminNodesPage() {
           to_node:to_node_id (id, label)
         `),
         supabase.from('stores').select('*').order('name'),
-        supabase.from('announcements').select('*').eq('type', 'settings').limit(1),
       ]);
 
       const sortedNodes = (nodesRes.data || []).sort((a, b) =>
@@ -231,75 +228,12 @@ export function AdminNodesPage() {
       setEdges(edgesRes.data || []);
       setStores(storesRes.data || []);
 
-      if (settingsRes.data && settingsRes.data.length > 0) {
-        try {
-          const parsed = JSON.parse(settingsRes.data[0].message);
-          setSchoolBoundaryEnabled(parsed.school_boundary_enabled !== false);
-        } catch (e) {
-          console.error('Error parsing settings:', e);
-        }
-      }
     } catch (err) {
       console.error('Error loading navigation nodes page data:', err);
     } finally {
       setLoading(false);
     }
   }
-
-  const handleToggleSchoolBoundary = async () => {
-    try {
-      setTogglingBoundary(true);
-      const nextState = !schoolBoundaryEnabled;
-      
-      // Fetch latest settings record
-      const { data: settingsRes } = await supabase
-        .from('announcements')
-        .select('*')
-        .eq('type', 'settings')
-        .limit(1);
-
-      let parsed: any = {};
-      let settingsId: string | null = null;
-      if (settingsRes && settingsRes.length > 0) {
-        settingsId = settingsRes[0].id;
-        try {
-          parsed = JSON.parse(settingsRes[0].message);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-
-      parsed.school_boundary_enabled = nextState;
-      parsed.show_school_boundary = nextState;
-
-      const announcementPayload = {
-        title: 'System Exhibition Settings',
-        message: JSON.stringify(parsed),
-        type: 'settings',
-        is_active: true,
-      };
-
-      if (settingsId) {
-        const { error } = await supabase
-          .from('announcements')
-          .update({ ...announcementPayload, updated_at: new Date().toISOString() })
-          .eq('id', settingsId);
-        if (error) throw error;
-      } else {
-        const { error } = await supabase
-          .from('announcements')
-          .insert(announcementPayload);
-        if (error) throw error;
-      }
-
-      setSchoolBoundaryEnabled(nextState);
-    } catch (err) {
-      console.error('Error toggling school boundary:', err);
-      alert('Failed to update school boundary status.');
-    } finally {
-      setTogglingBoundary(false);
-    }
-  };
 
   async function cleanOrphanedPathNodes() {
     try {
@@ -1092,12 +1026,6 @@ export function AdminNodesPage() {
       <AdminPageHeader
         title="Venue Map Editor & Navigation Graph"
         subtitle="Edit walkable pathways, entrances, QR anchors, and floor connections"
-        badge={
-          <span className={`admin-badge ${schoolBoundaryEnabled ? 'admin-badge-green' : 'admin-badge-amber'}`}>
-            {schoolBoundaryEnabled ? <ShieldCheck size={12} /> : <ShieldAlert size={12} />}
-            Boundary: {schoolBoundaryEnabled ? 'Active' : 'Hidden'}
-          </span>
-        }
         actions={
           <>
             <a href="/map" target="_blank" rel="noopener noreferrer" className="btn btn-ghost btn-sm">
@@ -1141,15 +1069,6 @@ export function AdminNodesPage() {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem' }}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={handleToggleSchoolBoundary}
-            disabled={togglingBoundary}
-          >
-            {schoolBoundaryEnabled ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
-            {schoolBoundaryEnabled ? 'Hide Boundary' : 'Show Boundary'}
-          </button>
           <Link to="/facilities" className="btn btn-ghost btn-sm">
             <MapPin size={14} /> Facilities
           </Link>

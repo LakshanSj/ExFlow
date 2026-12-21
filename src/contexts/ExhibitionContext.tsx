@@ -14,6 +14,7 @@ import {
   type ExhibitionPermission,
   type Organization,
   type OrganizationMember,
+  type PermissionAction,
   type Venue,
 } from '../lib/supabase';
 import { useAuth } from './AuthContext';
@@ -23,7 +24,11 @@ import {
   canUserManageExhibition,
   hasExhibitionPermission,
 } from '../utils/exhibitionPermissions';
-import { fetchExhibitionAssignments } from '../services/exhibitionAssignmentService';
+import {
+  fetchExhibitionAssignments,
+  fetchStaffRoleMap,
+  normalizeAdminAccountRole,
+} from '../services/exhibitionAssignmentService';
 
 const SELECTED_EXHIBITION_KEY = 'exnav_selected_exhibition_id';
 
@@ -39,11 +44,12 @@ interface ExhibitionContextValue {
   selectedVenue: Venue | null;
   loading: boolean;
   schemaReady: boolean;
+  isAdministrator: boolean;
   isOrgAdmin: boolean;
   isExhibitionAdminOnly: boolean;
   canManageSelected: boolean;
   selectExhibition: (id: string | null) => void;
-  hasPermission: (permission: ExhibitionPermission) => boolean;
+  hasPermission: (permission: ExhibitionPermission, action?: PermissionAction) => boolean;
   refreshExhibitions: () => Promise<void>;
 }
 
@@ -79,35 +85,54 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
 
     setLoading(true);
     try {
-      const [exRes, orgRes, orgMemRes, exMemRes, venueRes, assignments] = await Promise.all([
-        supabase.from('exhibitions').select('*').order('created_at', { ascending: false }),
-        supabase.from('organizations').select('*').order('created_at', { ascending: true }),
-        supabase.from('organization_members').select('*').eq('user_id', user.id),
-        supabase.from('exhibition_members').select('*').eq('user_id', user.id),
-        supabase.from('venues').select('*').order('created_at', { ascending: false }),
-        fetchExhibitionAssignments(),
-      ]);
+      const [exRes, orgRes, orgMemRes, exMemRes, venueRes, assignments, staffRoleMap] =
+        await Promise.all([
+          supabase.from('exhibitions').select('*').order('created_at', { ascending: false }),
+          supabase.from('organizations').select('*').order('created_at', { ascending: true }),
+          supabase.from('organization_members').select('*').eq('user_id', user.id),
+          supabase.from('exhibition_members').select('*').eq('user_id', user.id),
+          supabase.from('venues').select('*').order('created_at', { ascending: false }),
+          fetchExhibitionAssignments(),
+          fetchStaffRoleMap(),
+        ]);
 
-      // Detect if §12 multi-exhibition tables are present yet (PostgREST PGRST205 or PG 42P01)
       const missingTable = Boolean(orgRes.error || venueRes.error || exMemRes.error);
-
       setSchemaReady(!missingTable);
 
       const loadedOrgs = orgRes.error ? [] : ((orgRes.data || []) as Organization[]);
       const loadedOrgMem = orgMemRes.error ? [] : ((orgMemRes.data || []) as OrganizationMember[]);
       const dbExMem = exMemRes.error ? [] : ((exMemRes.data || []) as ExhibitionMember[]);
+
+      // Merge fallback app_settings assignments when §12 tables are not yet migrated
+      // or for legacy pre-migration records
       const assignedIds = assignments[user.id] || [];
+      const userStaffConfig = staffRoleMap[user.id];
       const mergedExMem: ExhibitionMember[] = [...dbExMem];
-      for (const exId of assignedIds) {
-        if (!mergedExMem.some((m) => m.exhibition_id === exId)) {
-          mergedExMem.push({
-            id: `assigned-${user.id}-${exId}`,
-            exhibition_id: exId,
-            user_id: user.id,
-            role: 'manager',
-            permissions: ALL_EXHIBITION_PERMISSIONS,
-            created_at: new Date().toISOString(),
-          });
+
+      if (userStaffConfig?.status !== 'suspended') {
+        for (const exId of assignedIds) {
+          if (!mergedExMem.some((m) => m.exhibition_id === exId)) {
+            const perEx = userStaffConfig?.perExhibition?.[exId];
+            const normalizedRole = normalizeAdminAccountRole(
+              perEx?.role || userStaffConfig?.staffRole
+            );
+            const isStaff = normalizedRole === 'staff';
+            const perms =
+              perEx?.permissions ||
+              (isStaff && userStaffConfig?.permissions?.length
+                ? userStaffConfig.permissions
+                : ALL_EXHIBITION_PERMISSIONS);
+
+            mergedExMem.push({
+              id: `assigned-${user.id}-${exId}`,
+              exhibition_id: exId,
+              user_id: user.id,
+              role: isStaff ? 'staff' : 'exhibition_admin',
+              permissions: perms,
+              status: userStaffConfig?.status || 'active',
+              created_at: new Date().toISOString(),
+            });
+          }
         }
       }
 
@@ -130,7 +155,6 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
     refreshExhibitions();
   }, [refreshExhibitions]);
 
-  // Filter exhibitions strictly by backend/frontend authorization rules
   const exhibitions = useMemo(() => {
     return rawExhibitions.filter((ex) =>
       canUserAccessExhibition(
@@ -143,18 +167,17 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
     );
   }, [rawExhibitions, user?.id, profile?.role, orgMemberships, exhibitionMemberships]);
 
-  const isOrgAdmin = useMemo(() => {
-    if (profile?.role === 'admin') return true;
-    return orgMemberships.some((m) => m.role === 'org_admin');
-  }, [profile?.role, orgMemberships]);
+  // Global Administrator role check (combines Super Admin & Organization Admin)
+  const isAdministrator = useMemo(() => profile?.role === 'admin', [profile?.role]);
 
+  // Exhibition-scoped admin/staff user (non-global Administrator)
   const isExhibitionAdminOnly = useMemo(() => {
-    if (profile?.role === 'store_admin') return true;
-    return !isOrgAdmin && exhibitionMemberships.length > 0;
-  }, [profile?.role, isOrgAdmin, exhibitionMemberships.length]);
+    if (isAdministrator) return false;
+    return profile?.role === 'store_admin' || exhibitionMemberships.length > 0;
+  }, [isAdministrator, profile?.role, exhibitionMemberships.length]);
 
   // Validate persisted selectedExhibitionId against authorized exhibitions
-  // and auto-select assigned exhibition for Exhibition Administrators
+  // Auto-select when user is scoped to a single exhibition
   useEffect(() => {
     if (loading) return;
     if (selectedExhibitionId && !exhibitions.some((e) => e.id === selectedExhibitionId)) {
@@ -166,11 +189,11 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
-    if (!selectedExhibitionId && isExhibitionAdminOnly && exhibitions.length > 0) {
-      const firstId = exhibitions[0].id;
-      setSelectedExhibitionId(firstId);
+    if (!selectedExhibitionId && isExhibitionAdminOnly && exhibitions.length === 1) {
+      const onlyId = exhibitions[0].id;
+      setSelectedExhibitionId(onlyId);
       try {
-        localStorage.setItem(SELECTED_EXHIBITION_KEY, firstId);
+        localStorage.setItem(SELECTED_EXHIBITION_KEY, onlyId);
       } catch {
         // ignore
       }
@@ -180,7 +203,6 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
   const selectExhibition = useCallback(
     (id: string | null) => {
       if (id && !exhibitions.some((e) => e.id === id)) {
-        // Reject unauthorized or nonexistent exhibition selection
         return;
       }
       setSelectedExhibitionId(id);
@@ -191,7 +213,7 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
           localStorage.removeItem(SELECTED_EXHIBITION_KEY);
         }
       } catch {
-        // ignore storage errors
+        // ignore
       }
     },
     [exhibitions]
@@ -210,7 +232,7 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
   const activeOrg = useMemo(() => organizations[0] || null, [organizations]);
 
   const canManageSelected = useMemo(() => {
-    if (!selectedExhibition) return isOrgAdmin;
+    if (!selectedExhibition) return isAdministrator;
     return canUserManageExhibition(
       user?.id,
       profile?.role,
@@ -220,7 +242,7 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
     );
   }, [
     selectedExhibition,
-    isOrgAdmin,
+    isAdministrator,
     user?.id,
     profile?.role,
     orgMemberships,
@@ -228,14 +250,15 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
   ]);
 
   const hasPermission = useCallback(
-    (permission: ExhibitionPermission) =>
+    (permission: ExhibitionPermission, action?: PermissionAction) =>
       hasExhibitionPermission(
         user?.id,
         profile?.role,
         orgMemberships,
         exhibitionMemberships,
         selectedExhibition,
-        permission
+        permission,
+        action
       ),
     [user?.id, profile?.role, orgMemberships, exhibitionMemberships, selectedExhibition]
   );
@@ -254,7 +277,8 @@ export function ExhibitionProvider({ children }: { children: ReactNode }) {
         selectedVenue,
         loading,
         schemaReady,
-        isOrgAdmin,
+        isAdministrator,
+        isOrgAdmin: isAdministrator,
         isExhibitionAdminOnly,
         canManageSelected,
         selectExhibition,

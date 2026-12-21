@@ -56,11 +56,12 @@ interface NavGroup {
 const ADMIN_NAV_GROUPS: NavGroup[] = [
   {
     id: 'hub',
-    section: 'Organizer Hub',
+    section: 'Administrator Hub',
     items: [
       { to: '/dashboard', icon: <Layers size={17} />, label: 'All Exhibitions' },
       { to: '/create', icon: <Plus size={17} />, label: 'Create Exhibition' },
       { to: '/venues', icon: <Compass size={17} />, label: 'Venues & Maps', requiresOrgAdmin: true },
+      { to: '/users', icon: <UserCheck size={17} />, label: 'Users & Roles', requiresOrgAdmin: true },
     ],
   },
   {
@@ -124,7 +125,7 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
     exhibitionScoped: true,
     items: [
       { to: '/exhibition/settings', icon: <Settings size={17} />, label: 'Exhibition Settings', permission: 'settings' },
-      { to: '/users', icon: <UserCheck size={17} />, label: 'Team & Permissions', permission: 'team' },
+      { to: '/exhibition/team', icon: <UserCheck size={17} />, label: 'Exhibition Team', permission: 'team' },
     ],
   },
 ];
@@ -161,7 +162,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     selectedExhibition,
     selectExhibition,
     hasPermission,
-    isOrgAdmin,
+    isAdministrator,
+    canManageSelected,
     isExhibitionAdminOnly,
   } = useExhibition();
   const navigate = useNavigate();
@@ -200,12 +202,11 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const currentTitle = location.pathname.startsWith('/create')
     ? 'Create Exhibition'
     : ROUTE_TITLES[location.pathname] ?? 'Organizer Portal';
-  const roleLabel =
-    profile?.role === 'store_admin'
-      ? 'Exhibition Administrator'
-      : isOrgAdmin
-        ? 'Organization Admin'
-        : 'Exhibition Team';
+  const roleLabel = isAdministrator
+    ? 'Administrator'
+    : canManageSelected
+      ? 'Exhibition Admin'
+      : 'Exhibition Staff';
 
   const selectedStatus = selectedExhibition
     ? EXHIBITION_STATUS_META[getEffectiveExhibitionStatus(selectedExhibition)]
@@ -229,8 +230,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Persistent Exhibition Selector */}
-        {!collapsed && (
+        {/* Persistent Exhibition Selector (Exhibition Admin / Staff only) */}
+        {!collapsed && !isAdministrator && (
           <div
             style={{
               padding: '0.75rem 0.85rem',
@@ -299,13 +300,16 @@ export function AdminLayout({ children }: { children: ReactNode }) {
 
         <nav className="admin-sidebar-nav">
           {ADMIN_NAV_GROUPS.map((group) => {
-            if (isExhibitionAdminOnly && group.id === 'hub') {
+            if (isAdministrator && group.exhibitionScoped) {
+              return null;
+            }
+            if (!isAdministrator && group.id === 'hub') {
               return null;
             }
             const visibleItems = group.items.filter((item) => {
-              if (item.requiresOrgAdmin && !isOrgAdmin) return false;
-              if (isExhibitionAdminOnly && item.to === '/users') return false;
-              if (item.permission && selectedExhibition && !hasPermission(item.permission)) {
+              if (item.requiresOrgAdmin && !isAdministrator) return false;
+              if (!isAdministrator && item.to === '/users') return false;
+              if (item.permission && !hasPermission(item.permission)) {
                 return false;
               }
               return true;
@@ -416,23 +420,27 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
               {selectedExhibition && location.pathname !== '/dashboard' && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/dashboard')}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      fontSize: '0.82rem',
-                      fontWeight: 600,
-                      color: 'var(--admin-text-muted)',
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    Hub
-                  </button>
-                  <span style={{ color: 'var(--admin-text-muted)', fontSize: '0.8rem' }}>/</span>
+                  {!isExhibitionAdminOnly && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/dashboard')}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: '0.82rem',
+                          fontWeight: 600,
+                          color: 'var(--admin-text-muted)',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        Hub
+                      </button>
+                      <span style={{ color: 'var(--admin-text-muted)', fontSize: '0.8rem' }}>/</span>
+                    </>
+                  )}
                   <span
                     style={{
                       fontSize: '0.82rem',

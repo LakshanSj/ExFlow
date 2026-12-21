@@ -1,22 +1,49 @@
 import { useEffect, useState } from 'react';
 import { Search, Edit2, Trash2, Check, UserCheck, Plus, Eye, EyeOff } from 'lucide-react';
-import { supabase, type Profile } from '../../lib/supabase';
+import {
+  supabase,
+  type ExhibitionPermission,
+  type PermissionTemplateId,
+  type Profile,
+} from '../../lib/supabase';
 import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
-import { ExhibitionTeamPanel } from '../../components/admin/ExhibitionTeamPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 import {
-  assignExhibitionAdministrator,
+  ALL_EXHIBITION_PERMISSIONS,
+  PERMISSION_GROUP_META,
+  PERMISSION_TEMPLATES,
+  detectPermissionTemplate,
+  extractPermissionList,
+} from '../../utils/exhibitionPermissions';
+import {
   fetchExhibitionAssignments,
+  fetchStaffRoleMap,
+  normalizeAdminAccountRole,
+  saveStaffRoleAssignment,
+  toDatabaseProfileRole,
+  type AdminAccountRole,
   type ExhibitionAssignmentsMap,
+  type StaffRoleMap,
 } from '../../services/exhibitionAssignmentService';
+
+const ADMIN_ROLE_LABELS: Record<AdminAccountRole, string> = {
+  admin: 'Administrator',
+  exhibition_admin: 'Exhibition Admin',
+  staff: 'Exhibition Staff',
+};
+
+function isExhibitionScopedRole(role: AdminAccountRole): boolean {
+  return role === 'exhibition_admin' || role === 'staff';
+}
 
 export function AdminUsersPage() {
   const { user } = useAuth();
   const { exhibitions, schemaReady } = useExhibition();
   const [users, setUsers] = useState<Profile[]>([]);
   const [assignments, setAssignments] = useState<ExhibitionAssignmentsMap>({});
+  const [staffRoleMap, setStaffRoleMap] = useState<StaffRoleMap>({});
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -35,9 +62,21 @@ export function AdminUsersPage() {
   const [showAddPassword, setShowAddPassword] = useState(false);
   const [addName, setAddName] = useState('');
   const [addPhone, setAddPhone] = useState('');
-  const [addRole, setAddRole] = useState<'visitor' | 'admin' | 'store_admin'>('visitor');
-  const [addExhibitionId, setAddExhibitionId] = useState('');
-  const [editExhibitionId, setEditExhibitionId] = useState('');
+  const [addRole, setAddRole] = useState<AdminAccountRole>('exhibition_admin');
+  const [addExhibitionIds, setAddExhibitionIds] = useState<string[]>([]);
+  const [addTemplate, setAddTemplate] = useState<PermissionTemplateId>('content_manager');
+  const [addPermissions, setAddPermissions] = useState<ExhibitionPermission[]>(
+    PERMISSION_TEMPLATES.find((t) => t.id === 'content_manager')?.permissions || ['overview', 'exhibitors', 'schedule', 'announcements']
+  );
+  const [editStaffRole, setEditStaffRole] = useState<AdminAccountRole>('exhibition_admin');
+  const [editExhibitionIds, setEditExhibitionIds] = useState<string[]>([]);
+  const [editTemplate, setEditTemplate] = useState<PermissionTemplateId>('content_manager');
+  const [editPermissions, setEditPermissions] = useState<ExhibitionPermission[]>([
+    'overview',
+    'exhibitors',
+    'schedule',
+    'announcements',
+  ]);
 
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -48,18 +87,28 @@ export function AdminUsersPage() {
 
   async function fetchUsers() {
     try {
-      const [profilesRes, assignmentsMap] = await Promise.all([
+      const [profilesRes, assignmentsMap, rolesMap] = await Promise.all([
         supabase
           .from('profiles')
           .select('*')
-          .in('role', ['admin', 'store_admin'])
+          .eq('is_anonymous', false)
           .order('created_at', { ascending: false }),
         fetchExhibitionAssignments(),
+        fetchStaffRoleMap(),
       ]);
 
       if (profilesRes.error) throw profilesRes.error;
-      setUsers(profilesRes.data || []);
+      const allProfiles = (profilesRes.data || []) as Profile[];
+      const adminUsers = allProfiles.filter(
+        (p) =>
+          p.role === 'admin' ||
+          p.role === 'store_admin' ||
+          Boolean(rolesMap[p.id]) ||
+          (assignmentsMap[p.id]?.length ?? 0) > 0
+      );
+      setUsers(adminUsers);
       setAssignments(assignmentsMap);
+      setStaffRoleMap(rolesMap);
     } catch (err) {
       console.error('Error fetching users:', err);
     } finally {
@@ -77,7 +126,29 @@ export function AdminUsersPage() {
     }
     setEditPassword('');
     setShowEditPassword(false);
-    setEditExhibitionId(assignments[profile.id]?.[0] || exhibitions[0]?.id || '');
+    const existingStaff = staffRoleMap[profile.id];
+    const resolvedRole: AdminAccountRole = existingStaff
+      ? normalizeAdminAccountRole(existingStaff.staffRole)
+      : profile.role === 'admin'
+        ? 'admin'
+        : 'exhibition_admin';
+    setEditStaffRole(resolvedRole);
+    const existingExIds =
+      existingStaff?.exhibitionIds && existingStaff.exhibitionIds.length > 0
+        ? existingStaff.exhibitionIds
+        : assignments[profile.id] && assignments[profile.id].length > 0
+          ? assignments[profile.id]
+          : exhibitions[0]?.id
+            ? [exhibitions[0].id]
+            : [];
+    setEditExhibitionIds(existingExIds);
+    const initialPerms = extractPermissionList(existingStaff?.permissions);
+    const resolvedPerms: ExhibitionPermission[] =
+      initialPerms.length > 0
+        ? initialPerms
+        : ['overview', 'exhibitors', 'schedule', 'announcements'];
+    setEditPermissions(resolvedPerms);
+    setEditTemplate(detectPermissionTemplate(resolvedPerms));
     setFormError('');
     setIsEditModalOpen(true);
   };
@@ -128,14 +199,15 @@ export function AdminUsersPage() {
         if (rpcPwdError) throw rpcPwdError;
       }
 
-      if (currentUserRow.role === 'store_admin' && !editExhibitionId) {
-        throw new Error('Please assign a specific exhibition for this Exhibition Administrator.');
+      if (isExhibitionScopedRole(editStaffRole) && editExhibitionIds.length === 0) {
+        throw new Error(`Please assign at least one exhibition for this ${ADMIN_ROLE_LABELS[editStaffRole]}.`);
       }
 
+      const dbRole = toDatabaseProfileRole(editStaffRole);
       const payload = {
         name: currentUserRow.name || null,
         phone: currentUserRow.phone || null,
-        role: currentUserRow.role || 'visitor',
+        role: dbRole,
         updated_at: new Date().toISOString(),
       };
 
@@ -146,9 +218,14 @@ export function AdminUsersPage() {
 
       if (error) throw error;
 
-      if (currentUserRow.role === 'store_admin' && editExhibitionId) {
-        await assignExhibitionAdministrator(currentUserRow.id, editExhibitionId, schemaReady);
-      }
+      await saveStaffRoleAssignment({
+        userId: currentUserRow.id,
+        staffRole: editStaffRole,
+        exhibitionIds: isExhibitionScopedRole(editStaffRole) ? editExhibitionIds : [],
+        permissions: editPermissions,
+        templateId: editStaffRole === 'staff' ? editTemplate : undefined,
+        schemaReady,
+      });
 
       setIsEditModalOpen(false);
       fetchUsers();
@@ -186,8 +263,12 @@ export function AdminUsersPage() {
     setShowAddPassword(false);
     setAddName('');
     setAddPhone('');
-    setAddRole('visitor');
-    setAddExhibitionId(exhibitions[0]?.id || '');
+    setAddRole('exhibition_admin');
+    setAddExhibitionIds(exhibitions[0]?.id ? [exhibitions[0].id] : []);
+    setAddTemplate('content_manager');
+    setAddPermissions(
+      PERMISSION_TEMPLATES.find((t) => t.id === 'content_manager')?.permissions || ['overview', 'exhibitors', 'schedule', 'announcements']
+    );
     setFormError('');
     setIsAddModalOpen(true);
   };
@@ -206,32 +287,39 @@ export function AdminUsersPage() {
       if (!cleanUsername) throw new Error('Username or email is required.');
       if (cleanPassword.length < 6) throw new Error('Password must be at least 6 characters.');
       if (!cleanName) throw new Error('Full Name is required.');
-      if (addRole === 'store_admin' && !addExhibitionId) {
-        throw new Error('Please assign this Exhibition Administrator to a specific exhibition.');
+      if (isExhibitionScopedRole(addRole) && addExhibitionIds.length === 0) {
+        throw new Error(`Please assign this ${ADMIN_ROLE_LABELS[addRole]} to at least one exhibition.`);
       }
+
+      const dbRole = toDatabaseProfileRole(addRole);
 
       const { error } = await supabase.rpc('create_new_user', {
         username_or_email: cleanUsername,
         password_text: cleanPassword,
         display_name_text: cleanName,
         phone_text: cleanPhone,
-        role_text: addRole,
+        role_text: dbRole,
       });
 
       if (error) throw error;
 
-      if (addRole === 'store_admin' && addExhibitionId) {
-        const formattedEmail = cleanUsername.includes('@')
-          ? cleanUsername.toLowerCase()
-          : `${cleanUsername.toLowerCase()}@exnav.local`;
-        const { data: createdProf } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('email', formattedEmail)
-          .maybeSingle();
-        if (createdProf?.id) {
-          await assignExhibitionAdministrator(createdProf.id, addExhibitionId, schemaReady);
-        }
+      const formattedEmail = cleanUsername.includes('@')
+        ? cleanUsername.toLowerCase()
+        : `${cleanUsername.toLowerCase()}@exnav.local`;
+      const { data: createdProf } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('email', formattedEmail)
+        .maybeSingle();
+      if (createdProf?.id) {
+        await saveStaffRoleAssignment({
+          userId: createdProf.id,
+          staffRole: addRole,
+          exhibitionIds: isExhibitionScopedRole(addRole) ? addExhibitionIds : [],
+          permissions: addPermissions,
+          templateId: addRole === 'staff' ? addTemplate : undefined,
+          schemaReady,
+        });
       }
 
       setIsAddModalOpen(false);
@@ -283,24 +371,39 @@ export function AdminUsersPage() {
       key: 'role',
       label: 'Account Role',
       render: (row: Profile) => {
-        const assignedIds = assignments[row.id] || [];
-        const assignedEx = assignedIds.length > 0
-          ? exhibitions.find((e) => e.id === assignedIds[0])
+        const staffEntry = staffRoleMap[row.id];
+        const resolvedRole: AdminAccountRole = staffEntry
+          ? normalizeAdminAccountRole(staffEntry.staffRole)
+          : row.role === 'admin'
+            ? 'admin'
+            : 'exhibition_admin';
+        const assignedIds =
+          staffEntry?.exhibitionIds && staffEntry.exhibitionIds.length > 0
+            ? staffEntry.exhibitionIds
+            : assignments[row.id] || [];
+        const assignedTitles = assignedIds
+          .map((id) => exhibitions.find((e) => e.id === id)?.title)
+          .filter(Boolean) as string[];
+        const templateId =
+          resolvedRole === 'staff' && staffEntry?.permissions
+            ? detectPermissionTemplate(staffEntry.permissions)
+            : null;
+        const templateLabel = templateId
+          ? PERMISSION_TEMPLATES.find((t) => t.id === templateId)?.name || 'Custom'
           : null;
-        const roleDisplay =
-          row.role === 'store_admin'
-            ? 'Exhibition Administrator'
-            : row.role === 'admin'
-              ? 'Administrator'
-              : 'Visitor';
         return (
           <div>
-            <span className={`badge badge-${row.role}`}>
-              {roleDisplay}
+            <span className={`badge badge-${resolvedRole === 'admin' ? 'admin' : 'store_admin'}`}>
+              {ADMIN_ROLE_LABELS[resolvedRole]}
             </span>
-            {row.role === 'store_admin' && assignedEx && (
+            {isExhibitionScopedRole(resolvedRole) && assignedTitles.length > 0 && (
               <div style={{ fontSize: '0.72rem', color: 'var(--color-muted)', marginTop: '0.2rem' }}>
-                Exhibition: <strong>{assignedEx.title}</strong>
+                Exhibitions: <strong>{assignedTitles.join(', ')}</strong>
+              </div>
+            )}
+            {resolvedRole === 'staff' && templateLabel && (
+              <div style={{ fontSize: '0.7rem', color: 'var(--color-muted)', marginTop: '0.1rem' }}>
+                Profile: {templateLabel} ({staffEntry?.permissions?.length ?? 0} perms)
               </div>
             )}
           </div>
@@ -347,11 +450,10 @@ export function AdminUsersPage() {
 
   return (
     <main className="admin-page">
-      <ExhibitionTeamPanel />
       <header className="admin-page-header">
         <div>
-          <h1>System Staff Accounts</h1>
-          <p>Manage administrators and exhibition administrator accounts</p>
+          <h1>Administrators &amp; Exhibition Admins</h1>
+          <p>Create global Administrators and assign Exhibition Admins to manage specific exhibitions</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <div
@@ -494,36 +596,110 @@ export function AdminUsersPage() {
                 id="user-role"
                 className="form-input"
                 required
-                value={currentUserRow.role || 'visitor'}
-                onChange={(e) => setCurrentUserRow({ ...currentUserRow, role: e.target.value as 'visitor' | 'admin' | 'store_admin' })}
+                value={editStaffRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value as AdminAccountRole;
+                  setEditStaffRole(nextRole);
+                  if (isExhibitionScopedRole(nextRole) && editExhibitionIds.length === 0 && exhibitions.length > 0) {
+                    setEditExhibitionIds([exhibitions[0].id]);
+                  }
+                }}
               >
-                <option value="visitor">Visitor</option>
                 <option value="admin">Administrator</option>
-                <option value="store_admin">Exhibition Administrator</option>
+                <option value="exhibition_admin">Exhibition Admin</option>
               </select>
             </div>
 
-            {currentUserRow.role === 'store_admin' && (
+            {isExhibitionScopedRole(editStaffRole) && (
               <div className="form-group">
-                <label className="form-label" htmlFor="edit-assigned-exhibition">Assigned Exhibition *</label>
-                <select
-                  id="edit-assigned-exhibition"
-                  className="form-input"
-                  required
-                  value={editExhibitionId}
-                  onChange={(e) => setEditExhibitionId(e.target.value)}
-                >
-                  <option value="">-- Select exhibition --</option>
-                  {exhibitions.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </select>
+                <span className="form-label">Assigned Exhibitions *</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
+                  {exhibitions.map((ex) => {
+                    const selected = editExhibitionIds.includes(ex.id);
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() =>
+                          setEditExhibitionIds((prev) =>
+                            prev.includes(ex.id) ? prev.filter((id) => id !== ex.id) : [...prev, ex.id]
+                          )
+                        }
+                        className={selected ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                      >
+                        {ex.title}
+                      </button>
+                    );
+                  })}
+                </div>
                 <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
-                  Exhibition Administrators can edit content only for their assigned exhibition.
+                  {ADMIN_ROLE_LABELS[editStaffRole]} accounts can access only their assigned exhibitions.
                 </p>
               </div>
+            )}
+
+            {editStaffRole === 'staff' && (
+              <>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="edit-staff-template">Permission Template</label>
+                  <select
+                    id="edit-staff-template"
+                    className="form-input"
+                    value={editTemplate}
+                    onChange={(e) => {
+                      const nextTpl = e.target.value as PermissionTemplateId;
+                      if (nextTpl === 'custom') {
+                        setEditTemplate('custom');
+                        return;
+                      }
+                      if (
+                        editTemplate === 'custom' &&
+                        !window.confirm('Overwrite your customized permissions with this template?')
+                      ) {
+                        return;
+                      }
+                      const tpl = PERMISSION_TEMPLATES.find((t) => t.id === nextTpl);
+                      if (tpl) {
+                        setEditTemplate(tpl.id);
+                        setEditPermissions([...tpl.permissions]);
+                      }
+                    }}
+                  >
+                    {PERMISSION_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name} — {tpl.description}
+                      </option>
+                    ))}
+                    <option value="custom">Custom — Individually configured permissions</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <span className="form-label">Staff Feature Permissions</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
+                    {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
+                      const active = editPermissions.includes(perm);
+                      return (
+                        <button
+                          key={perm}
+                          type="button"
+                          onClick={() => {
+                            const nextPerms = active
+                              ? editPermissions.filter((p) => p !== perm)
+                              : [...editPermissions, perm];
+                            setEditPermissions(nextPerms);
+                            setEditTemplate(detectPermissionTemplate(nextPerms));
+                          }}
+                          className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                          title={PERMISSION_GROUP_META[perm].description}
+                        >
+                          {PERMISSION_GROUP_META[perm].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
@@ -688,40 +864,108 @@ export function AdminUsersPage() {
                 required
                 value={addRole}
                 onChange={(e) => {
-                  const nextRole = e.target.value as 'visitor' | 'admin' | 'store_admin';
+                  const nextRole = e.target.value as AdminAccountRole;
                   setAddRole(nextRole);
-                  if (nextRole === 'store_admin' && !addExhibitionId && exhibitions.length > 0) {
-                    setAddExhibitionId(exhibitions[0].id);
+                  if (isExhibitionScopedRole(nextRole) && addExhibitionIds.length === 0 && exhibitions.length > 0) {
+                    setAddExhibitionIds([exhibitions[0].id]);
                   }
                 }}
               >
-                <option value="visitor">Visitor</option>
                 <option value="admin">Administrator</option>
-                <option value="store_admin">Exhibition Administrator</option>
+                <option value="exhibition_admin">Exhibition Admin</option>
               </select>
             </div>
 
-            {addRole === 'store_admin' && (
+            {isExhibitionScopedRole(addRole) && (
               <div className="form-group">
-                <label className="form-label" htmlFor="add-assigned-exhibition">Assign Exhibition *</label>
-                <select
-                  id="add-assigned-exhibition"
-                  className="form-input"
-                  required
-                  value={addExhibitionId}
-                  onChange={(e) => setAddExhibitionId(e.target.value)}
-                >
-                  <option value="">-- Select exhibition --</option>
-                  {exhibitions.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                    </option>
-                  ))}
-                </select>
+                <span className="form-label">Assign Exhibitions *</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
+                  {exhibitions.map((ex) => {
+                    const selected = addExhibitionIds.includes(ex.id);
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() =>
+                          setAddExhibitionIds((prev) =>
+                            prev.includes(ex.id) ? prev.filter((id) => id !== ex.id) : [...prev, ex.id]
+                          )
+                        }
+                        className={selected ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                      >
+                        {ex.title}
+                      </button>
+                    );
+                  })}
+                </div>
                 <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
-                  This Exhibition Administrator will only be able to view and edit the selected exhibition.
+                  This {ADMIN_ROLE_LABELS[addRole]} will only be able to view and edit the selected exhibitions.
                 </p>
               </div>
+            )}
+
+            {addRole === 'staff' && (
+              <>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="add-staff-template">Permission Template</label>
+                  <select
+                    id="add-staff-template"
+                    className="form-input"
+                    value={addTemplate}
+                    onChange={(e) => {
+                      const nextTpl = e.target.value as PermissionTemplateId;
+                      if (nextTpl === 'custom') {
+                        setAddTemplate('custom');
+                        return;
+                      }
+                      if (
+                        addTemplate === 'custom' &&
+                        !window.confirm('Overwrite your customized permissions with this template?')
+                      ) {
+                        return;
+                      }
+                      const tpl = PERMISSION_TEMPLATES.find((t) => t.id === nextTpl);
+                      if (tpl) {
+                        setAddTemplate(tpl.id);
+                        setAddPermissions([...tpl.permissions]);
+                      }
+                    }}
+                  >
+                    {PERMISSION_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name} — {tpl.description}
+                      </option>
+                    ))}
+                    <option value="custom">Custom — Individually configured permissions</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <span className="form-label">Staff Feature Permissions</span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
+                    {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
+                      const active = addPermissions.includes(perm);
+                      return (
+                        <button
+                          key={perm}
+                          type="button"
+                          onClick={() => {
+                            const nextPerms = active
+                              ? addPermissions.filter((p) => p !== perm)
+                              : [...addPermissions, perm];
+                            setAddPermissions(nextPerms);
+                            setAddTemplate(detectPermissionTemplate(nextPerms));
+                          }}
+                          className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                          title={PERMISSION_GROUP_META[perm].description}
+                        >
+                          {PERMISSION_GROUP_META[perm].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>

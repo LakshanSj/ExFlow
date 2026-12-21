@@ -29,7 +29,6 @@ import { StallTourSelectModal } from '../components/StallTourSelectModal';
 import { useAuth } from '../contexts/AuthContext';
 import { GPSPermissionBanner } from '../components/GPSPermissionBanner';
 import { QuickPitstopModal } from '../components/QuickPitstopModal';
-import { PremisesBypassScreen } from '../components/PremisesBypassScreen';
 import {
   supabase,
   type Store as StoreType,
@@ -280,8 +279,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     premises_center_latitude: number;
     premises_center_longitude: number;
     premises_radius_meters: number;
-    school_boundary_enabled: boolean;
-    allow_boundary_bypass?: boolean;
     google_maps_url?: string;
     exit_gate_node_id?: string | null;
     exit_latitude?: number | null;
@@ -294,8 +291,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     premises_center_latitude: 6.535472,
     premises_center_longitude: 80.401000,
     premises_radius_meters: 150.0,
-    school_boundary_enabled: true,
-    allow_boundary_bypass: true,
     google_maps_url: '',
     exit_gate_node_id: null,
     exit_latitude: null,
@@ -307,7 +302,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     exhibitionSettingsRef.current = exhibitionSettings;
   }, [exhibitionSettings]);
 
-  const [isFarAway, setIsFarAway] = useState(false);
   const [showChecklistPrompt, setShowChecklistPrompt] = useState(false);
 
   // LocalStorage persistence for Visited History Tracker
@@ -356,17 +350,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
   const handleOpenTourPlanner = () => {
     setShowChecklistPrompt(true);
   };
-
-  const [bypassBoundaryCheck, setBypassBoundaryCheckState] = useState(false);
-  const bypassBoundaryCheckRef = useRef(false);
-
-  const setBypassBoundaryCheck = useCallback((val: boolean) => {
-    bypassBoundaryCheckRef.current = val;
-    setBypassBoundaryCheckState(val);
-  }, []);
-
-  // Tracks if the user has been prompted about guided tours on startup
-  const hasPromptedRef = useRef(false);
 
   // Cached OSRM street route so GPS jitters don't cause rate-limiting or route flickering
   const lastOSRMRouteRef = useRef<{
@@ -643,10 +626,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             premises_center_latitude: parsed.premises_center_latitude ?? 6.535472,
             premises_center_longitude: parsed.premises_center_longitude ?? 80.401000,
             premises_radius_meters: parsed.premises_radius_meters ?? 150.0,
-            school_boundary_enabled: parsed.show_school_boundary !== undefined
-              ? parsed.show_school_boundary !== false
-              : parsed.school_boundary_enabled !== false,
-            allow_boundary_bypass: parsed.allow_boundary_bypass !== false,
             google_maps_url: parsed.google_maps_url || '',
             exit_gate_node_id: parsed.exit_gate_node_id ?? null,
             exit_latitude: parsed.exit_latitude ?? null,
@@ -790,21 +769,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
           setMapCenterLat(lat);
           setMapCenterLng(lng);
         }
-
-        // Proximity and Premises Bounds Checks
-        const currentSettings = exhibitionSettingsRef.current;
-        if (currentSettings.school_boundary_enabled === false) {
-          setIsFarAway(false);
-        } else {
-          const distToCenter = getDistance(lat, lng, currentSettings.premises_center_latitude, currentSettings.premises_center_longitude);
-          const far = distToCenter > currentSettings.premises_radius_meters;
-
-          if (bypassBoundaryCheckRef.current) {
-            setIsFarAway(false);
-          } else {
-            setIsFarAway(far);
-          }
-        }
       },
       (error) => {
         console.warn('GPS location tracking error:', error.message);
@@ -822,21 +786,9 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       if (node) {
         setUserLat(node.latitude);
         setUserLng(node.longitude);
-        if (exhibitionSettings.school_boundary_enabled === false) {
-          setIsFarAway(false);
-        } else {
-          const distToCenter = getDistance(node.latitude, node.longitude, exhibitionSettings.premises_center_latitude, exhibitionSettings.premises_center_longitude);
-          const far = distToCenter > exhibitionSettings.premises_radius_meters;
-
-          if (bypassBoundaryCheckRef.current) {
-            setIsFarAway(false);
-          } else {
-            setIsFarAway(far);
-          }
-        }
       }
     }
-  }, [mockMode, mockStartNodeId, nodes, exhibitionSettings, bypassBoundaryCheck]);
+  }, [mockMode, mockStartNodeId, nodes]);
 
   const handleMapClick = useCallback((lat: number, lng: number) => {
     if (mockMode && profile?.role === 'admin') {
@@ -849,21 +801,8 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       }
       setUserLat(lat);
       setUserLng(lng);
-
-      if (exhibitionSettings.school_boundary_enabled === false) {
-        setIsFarAway(false);
-      } else {
-        const distToCenter = getDistance(lat, lng, exhibitionSettings.premises_center_latitude, exhibitionSettings.premises_center_longitude);
-        const far = distToCenter > exhibitionSettings.premises_radius_meters;
-
-        if (bypassBoundaryCheckRef.current) {
-          setIsFarAway(false);
-        } else {
-          setIsFarAway(far);
-        }
-      }
     }
-  }, [mockMode, exhibitionSettings, profile?.role, userLat, userLng]);
+  }, [mockMode, profile?.role, userLat, userLng]);
 
   const handleSelectMockLocation = (presetOrNodeId: string) => {
     setMockMode(true);
@@ -877,30 +816,22 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       const best = findShortestDistanceEntrance(allEntrances, currentLat, currentLng, currentLat, currentLng);
       setUserLat(best.latitude);
       setUserLng(best.longitude);
-      setIsFarAway(false);
       if (best.node) setMockStartNodeId(best.node.id);
     } else if (presetOrNodeId === 'center') {
       const lat = exhibitionSettings.premises_center_latitude;
       const lng = exhibitionSettings.premises_center_longitude;
       setUserLat(lat);
       setUserLng(lng);
-      setIsFarAway(false);
     } else if (presetOrNodeId === 'outside') {
       const lat = exhibitionSettings.premises_center_latitude + 0.006;
       const lng = exhibitionSettings.premises_center_longitude + 0.006;
       setUserLat(lat);
       setUserLng(lng);
-      if (exhibitionSettings.school_boundary_enabled !== false && !bypassBoundaryCheckRef.current) {
-        setIsFarAway(true);
-      } else {
-        setIsFarAway(false);
-      }
     } else {
       const matchedEntrance = allEntrances.find(e => e.id === presetOrNodeId);
       if (matchedEntrance) {
         setUserLat(matchedEntrance.latitude);
         setUserLng(matchedEntrance.longitude);
-        setIsFarAway(false);
         if (matchedEntrance.node) setMockStartNodeId(matchedEntrance.node.id);
         return;
       }
@@ -908,7 +839,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       if (node) {
         setUserLat(node.latitude);
         setUserLng(node.longitude);
-        setIsFarAway(false);
       }
     }
   };
@@ -1594,7 +1524,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
         setUserLng(lng);
         setMapCenterLat(lat);
         setMapCenterLng(lng);
-        setBypassBoundaryCheck(true);
         hasGPSCenteredRef.current = true;
         setMockMode(false);
 
@@ -1634,7 +1563,7 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       setSelectedDestinationStoreId('');
       setSearchParams({});
     }
-  }, [searchParams, stores, nodes, setSearchParams, setBypassBoundaryCheck]);
+  }, [searchParams, stores, nodes, setSearchParams]);
 
   // Main pathfinder computation trigger
   useEffect(() => {
@@ -1759,7 +1688,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     const distFromEntrance = getDistance(startLat, startLng, entranceLat, entranceLng);
     const isNearGraph = isPointNearVenueGraph(startLat, startLng, nodes, edges, 65);
     const isOutsideVenue = !isNearGraph && distFromEntrance > VENUE_RADIUS;
-    setIsFarAway(isOutsideVenue); // keep UI state in sync
 
     const isTargetNearGraph = isPointNearVenueGraph(targetLat, targetLng, nodes, edges, 65);
     const targetDistFromEntrance = getDistance(targetLat, targetLng, entranceLat, entranceLng);
@@ -2185,54 +2113,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     }
   };
 
-  const handleToggleBoundaryVisibility = async () => {
-    const nextState = !exhibitionSettings.school_boundary_enabled;
-    setExhibitionSettings((prev) => ({
-      ...prev,
-      school_boundary_enabled: nextState,
-    }));
-
-    try {
-      const { data: settingsRes } = await supabase
-        .from('announcements')
-        .select('*')
-        .eq('type', 'settings')
-        .limit(1);
-
-      let parsed: any = {};
-      let settingsId: string | null = null;
-      if (settingsRes && settingsRes.length > 0) {
-        settingsId = settingsRes[0].id;
-        try {
-          parsed = JSON.parse(settingsRes[0].message);
-        } catch (e) {
-          console.error(e);
-        }
-      }
-
-      parsed.school_boundary_enabled = nextState;
-      parsed.show_school_boundary = nextState;
-
-      const payload = {
-        title: 'System Exhibition Settings',
-        message: JSON.stringify(parsed),
-        type: 'settings',
-        is_active: true,
-      };
-
-      if (settingsId) {
-        await supabase
-          .from('announcements')
-          .update({ ...payload, updated_at: new Date().toISOString() })
-          .eq('id', settingsId);
-      } else {
-        await supabase.from('announcements').insert(payload);
-      }
-    } catch (err) {
-      console.error('Error toggling boundary visibility:', err);
-    }
-  };
-
   // Enhanced search across stall name, category, and description/location
   const filteredSearchStores = storeSearchQuery.trim()
     ? stores.filter((st) => {
@@ -2345,52 +2225,15 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
               )}
             </button>
             {profile?.role === 'admin' && (
-              <>
-                <button
-                  onClick={handleToggleBoundaryVisibility}
-                  className="btn btn-ghost btn-sm"
-                  style={{
-                    padding: '0.35rem 0.65rem',
-                    border: `1px solid ${exhibitionSettings.school_boundary_enabled ? 'rgba(168, 85, 247, 0.5)' : 'rgba(255, 255, 255, 0.15)'}`,
-                    color: exhibitionSettings.school_boundary_enabled ? '#c084fc' : 'var(--color-muted)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                  }}
-                  title="Admin: Click to toggle boundary visibility on map"
-                >
-                  🏫 Boundary: {exhibitionSettings.school_boundary_enabled ? 'ON' : 'OFF'}
-                </button>
-                <a href="/admin/" className="btn btn-ghost btn-sm" style={{ padding: '0.35rem 0.65rem', border: '1px dashed var(--color-warning)', color: 'var(--color-warning)', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                  Admin
-                </a>
-              </>
+              <a href="/admin/" className="btn btn-ghost btn-sm" style={{ padding: '0.35rem 0.65rem', border: '1px dashed var(--color-warning)', color: 'var(--color-warning)', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                Admin
+              </a>
             )}
             <LiveAudioHeaderButton />
           </div>
 
-          {/* Mobile-only: boundary toggle + live audio + bell icon inline */}
+          {/* Mobile-only: live audio + bell icon inline */}
           <div className="map-topbar-mobile-icons" style={{ display: 'none', gap: '0.3rem', alignItems: 'center', flexShrink: 0 }}>
-            {profile?.role === 'admin' && (
-              <button
-                onClick={handleToggleBoundaryVisibility}
-                className="btn btn-ghost btn-sm"
-                style={{
-                  padding: '0.25rem 0.45rem',
-                  fontSize: '0.68rem',
-                  fontWeight: 700,
-                  borderRadius: '6px',
-                  border: `1px solid ${exhibitionSettings.school_boundary_enabled ? '#a855f7' : 'rgba(255,255,255,0.2)'}`,
-                  color: exhibitionSettings.school_boundary_enabled ? '#c084fc' : '#94a3b8',
-                  flexShrink: 0,
-                }}
-                title="Toggle boundary on map"
-              >
-                🏫 {exhibitionSettings.school_boundary_enabled ? 'ON' : 'OFF'}
-              </button>
-            )}
             <LiveAudioMobileButton />
             <button
               onClick={handleOpenAnnouncements}
@@ -2508,12 +2351,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             outdoorSegmentCount={outdoorSegmentCount}
             tourStops={guidedTourActive ? tourStops : []}
             visitedStallIds={visitedStallIds}
-            showSchoolBoundary={exhibitionSettings.school_boundary_enabled}
-            boundaryCenter={{
-              lat: exhibitionSettings.premises_center_latitude,
-              lng: exhibitionSettings.premises_center_longitude,
-            }}
-            boundaryRadius={exhibitionSettings.premises_radius_meters}
             headingUpMode={isHeadingUp}
             recenterTrigger={recenterCount}
             onSelectStore={(id) => {
@@ -2766,42 +2603,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
                 </div>
               )}
             </div>
-
-            {/* Boundary Check Bypassed Badge */}
-            {bypassBoundaryCheck && exhibitionSettings.school_boundary_enabled !== false && (
-              <div className="glass" style={{
-                padding: '0.45rem 0.75rem',
-                borderRadius: '20px',
-                background: '#FEF3C7',
-                border: '1px solid #F59E0B',
-                color: '#92400E',
-                fontSize: '0.75rem',
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                pointerEvents: 'auto',
-                width: 'fit-content',
-                boxShadow: '0 2px 8px rgba(17,17,17,0.12)',
-              }}>
-                <span>⚠️ Premises Boundary Bypassed</span>
-                <button
-                  onClick={() => setBypassBoundaryCheck(false)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: '#92400E',
-                    cursor: 'pointer',
-                    fontWeight: 800,
-                    fontSize: '0.85rem',
-                    lineHeight: 1
-                  }}
-                  title="Restore boundary check"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Calibrated Indoor Location Banner (QR Scan Checkpoint) */}
@@ -3052,7 +2853,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
                           setUserLat(exhibitionSettings.entrance_latitude || 6.53586);
                           setUserLng(exhibitionSettings.entrance_longitude || 80.40035);
                         }
-                        setIsFarAway(false);
                       }
                       return next;
                     });
@@ -3555,11 +3355,9 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
                           </div>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <h3 style={{ fontSize: '0.98rem', fontWeight: 800, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {isFarAway
-                                ? `🏫 Head to School Entrance`
-                                : `Navigating to ${selectedDestinationStoreId
-                                  ? (stores.find((s) => s.id === selectedDestinationStoreId)?.name || 'Exhibitor')
-                                  : (nodes.find((n) => n.id === selectedDestinationNodeId)?.label || 'Facility')}`}
+                              {`Navigating to ${selectedDestinationStoreId
+                                ? (stores.find((s) => s.id === selectedDestinationStoreId)?.name || 'Exhibitor')
+                                : (nodes.find((n) => n.id === selectedDestinationNodeId)?.label || 'Facility')}`}
                             </h3>
                             <p style={{ fontSize: '0.78rem', color: 'var(--color-muted)', margin: 0 }}>
                               <span style={{ color: 'var(--color-accent)', fontWeight: 700 }}>{totalDistance} m</span>
@@ -3694,33 +3492,6 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             stores={stores}
             onSelectFacility={handleSelectPitstopFacility}
           />
-
-          {/* Geofence Boundary Notice & Splash-style Bypass Screen */}
-          {isFarAway && exhibitionSettings.school_boundary_enabled !== false && !bypassBoundaryCheck && (
-            <PremisesBypassScreen
-              onBypass={() => {
-                setBypassBoundaryCheck(true);
-                setIsFarAway(false);
-                hasPromptedRef.current = true;
-              }}
-              allowBypass={exhibitionSettings.allow_boundary_bypass !== false}
-              isAdmin={profile?.role === 'admin'}
-              onMockMode={() => setMockMode(true)}
-              googleMapsUrl={exhibitionSettings.google_maps_url}
-              premisesLat={exhibitionSettings.premises_center_latitude}
-              premisesLng={exhibitionSettings.premises_center_longitude}
-              distanceKm={
-                userLat && userLng
-                  ? getDistance(
-                      userLat,
-                      userLng,
-                      exhibitionSettings.premises_center_latitude,
-                      exhibitionSettings.premises_center_longitude
-                    ) / 1000
-                  : null
-              }
-            />
-          )}
 
 
 

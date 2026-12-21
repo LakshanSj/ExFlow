@@ -1,10 +1,12 @@
 import { useState, useEffect, type FormEvent } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, Mail, User, UserX } from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, Lock, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { supabase } from '../lib/supabase';
+import { fetchExhibitionAssignments } from '../services/exhibitionAssignmentService';
 
 export function LoginPage() {
-  const { signIn, signInAnonymously, user, profile, loading } = useAuth();
+  const { signIn, user, profile, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: { pathname: string } })?.from?.pathname ?? '/';
@@ -15,23 +17,75 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
-  const [anonLoading, setAnonLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!loading && user && !user.is_anonymous) {
-      if (isAdmin) {
-        if (profile?.role === 'admin') {
-          navigate('/dashboard', { replace: true });
-        } else if (profile?.role === 'store_admin') {
-          navigate('/exhibition/dashboard', { replace: true });
-        }
-      } else if (profile?.role === 'store_admin' && (from === '/login' || from === '/')) {
-        navigate('/exhibitor', { replace: true });
-      } else {
-        navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
+    if (loading || !user || user.is_anonymous) return;
+
+    let cancelled = false;
+
+    const resolveDestination = async () => {
+      if (profile?.role === 'admin') {
+        if (!cancelled) navigate(isAdmin ? '/dashboard' : '/', { replace: true });
+        return;
       }
-    }
+
+      // Check exhibition memberships (Exhibition Admin / Exhibition Staff)
+      const [exRes, orgRes, assignments] = await Promise.all([
+        supabase
+          .from('exhibition_members')
+          .select('exhibition_id, role, status')
+          .eq('user_id', user.id),
+        supabase
+          .from('organization_members')
+          .select('organization_id, role, status')
+          .eq('user_id', user.id),
+        fetchExhibitionAssignments().catch(() => ({} as Record<string, string[]>)),
+      ]);
+
+      if (cancelled) return;
+
+      const activeExMemberships = (exRes.data || []).filter(
+        (m: { status?: string | null }) => !m.status || m.status === 'active'
+      );
+      const hasOrgAccess = (orgRes.data || []).some(
+        (m: { role?: string; status?: string | null }) =>
+          (!m.status || m.status === 'active') && m.role === 'admin'
+      );
+      const hasLegacyAssignment = (assignments[user.id]?.length ?? 0) > 0;
+
+      if (activeExMemberships.length > 0 || hasOrgAccess || hasLegacyAssignment) {
+        if (isAdmin) {
+          navigate('/exhibition/dashboard', { replace: true });
+        } else {
+          navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
+        }
+        return;
+      }
+
+      // Check if user is an Exhibitor (owns a store/booth)
+      const { data: ownedStores } = await supabase
+        .from('stores')
+        .select('id')
+        .eq('store_admin_id', user.id)
+        .limit(1);
+
+      if (cancelled) return;
+
+      const isExhibitor = Boolean(ownedStores && ownedStores.length > 0) || profile?.role === 'store_admin';
+      if (isExhibitor && (from === '/login' || from === '/')) {
+        navigate('/exhibitor', { replace: true });
+        return;
+      }
+
+      navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
+    };
+
+    resolveDestination();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user, profile, loading, navigate, from, isAdmin]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -53,33 +107,47 @@ export function LoginPage() {
       const role = await signIn(loginIdentifier, password);
 
       if (role === 'admin') {
-        navigate('/dashboard', { replace: true });
-      } else if (role === 'store_admin') {
-        if (isAdmin) {
-          navigate('/exhibition/dashboard', { replace: true });
-        } else {
-          navigate('/exhibitor', { replace: true });
-        }
-      } else {
-        navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
+        navigate(isAdmin ? '/dashboard' : '/', { replace: true });
+        return;
       }
+
+      const { data: authData } = await supabase.auth.getUser();
+      const signedInUserId = authData.user?.id;
+
+      if (signedInUserId) {
+        const [exRes, assignments, storeRes] = await Promise.all([
+          supabase
+            .from('exhibition_members')
+            .select('exhibition_id, status')
+            .eq('user_id', signedInUserId),
+          fetchExhibitionAssignments().catch(() => ({} as Record<string, string[]>)),
+          supabase
+            .from('stores')
+            .select('id')
+            .eq('store_admin_id', signedInUserId)
+            .limit(1),
+        ]);
+
+        const hasExAccess =
+          (exRes.data || []).some((m: { status?: string | null }) => !m.status || m.status === 'active') ||
+          (assignments[signedInUserId]?.length ?? 0) > 0;
+
+        if (hasExAccess) {
+          navigate(isAdmin ? '/exhibition/dashboard' : (from === '/login' ? '/' : (from || '/')), { replace: true });
+          return;
+        }
+
+        if ((storeRes.data && storeRes.data.length > 0) || role === 'store_admin') {
+          navigate('/exhibitor', { replace: true });
+          return;
+        }
+      }
+
+      navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Sign in failed. Please try again.');
     } finally {
       setLoginLoading(false);
-    }
-  };
-
-  const handleAnonymous = async () => {
-    setError('');
-    setAnonLoading(true);
-    try {
-      await signInAnonymously();
-      navigate(from === '/login' ? '/' : (from || '/'), { replace: true });
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not start guest session.');
-    } finally {
-      setAnonLoading(false);
     }
   };
 
@@ -88,17 +156,13 @@ export function LoginPage() {
       <div className="w-full max-w-[420px] bg-white border border-[#111111] rounded-[10px] p-6 sm:p-8 shadow-[0_2px_10px_rgba(17,17,17,0.06)]">
         {/* Top Back + Brand */}
         <div className="flex items-center justify-between mb-6">
-          {!isAdmin ? (
-            <Link
-              to="/"
-              aria-label="Back to discovery"
-              className="w-9 h-9 rounded-[8px] border border-[#D6D3CB] flex items-center justify-center text-[#111111] hover:border-[#111111] no-underline"
-            >
-              <ArrowLeft size={16} />
-            </Link>
-          ) : (
-            <span />
-          )}
+          <a
+            href="/"
+            aria-label="Back to discovery"
+            className="w-9 h-9 rounded-[8px] border border-[#D6D3CB] flex items-center justify-center text-[#111111] hover:border-[#111111] no-underline"
+          >
+            <ArrowLeft size={16} />
+          </a>
           <span className="inline-flex items-center gap-1.5 text-[13px] font-bold tracking-tight text-[#111111]">
             ExFlow <span className="w-2 h-2 rounded-[2px] bg-[#E9411B]" />
           </span>
@@ -109,7 +173,7 @@ export function LoginPage() {
             Sign in
           </h1>
           <p className="text-[14px] text-[#57534E] mt-1">
-            {isAdmin ? 'Organizer & Admin Portal' : 'Access your exhibitions, saved stops, and profile'}
+            Organizer &amp; Admin Portal
           </p>
         </div>
 
@@ -125,19 +189,15 @@ export function LoginPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-[12px] font-semibold uppercase tracking-wider text-[#57534E] mb-1.5" htmlFor="login-username">
-              {isAdmin ? 'Username' : 'Username or Email'}
+              Username or Email
             </label>
             <div className="relative">
-              {isAdmin ? (
-                <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#57534E]" />
-              ) : (
-                <Mail size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#57534E]" />
-              )}
+              <User size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#57534E]" />
               <input
                 id="login-username"
                 type="text"
                 className="w-full min-h-[46px] pl-9 pr-3 rounded-[8px] bg-white border border-[#111111]/30 text-[15px] text-[#111111] placeholder:text-[#78716C] focus:border-[#111111] focus:outline-none"
-                placeholder={isAdmin ? 'admin_username' : 'name@example.com'}
+                placeholder="name@example.com"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -187,34 +247,6 @@ export function LoginPage() {
             </span>
           </button>
         </form>
-
-        {!isAdmin && (
-          <>
-            <div className="my-5 flex items-center gap-3 text-[12px] text-[#57534E]">
-              <span className="flex-1 h-px bg-[#D6D3CB]" />
-              <span>or</span>
-              <span className="flex-1 h-px bg-[#D6D3CB]" />
-            </div>
-
-            <button
-              id="login-guest"
-              type="button"
-              onClick={handleAnonymous}
-              disabled={anonLoading}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-[8px] border border-[#D6D3CB] bg-[#F4F3EE] text-[#111111] text-[14px] font-semibold hover:border-[#111111] cursor-pointer transition-colors"
-            >
-              <UserX size={16} />
-              <span>{anonLoading ? 'Starting session…' : 'Continue as Guest'}</span>
-            </button>
-
-            <p className="text-center mt-5 text-[13px] text-[#57534E]">
-              New here?{' '}
-              <Link to="/register" className="text-[#111111] font-semibold underline underline-offset-4 hover:text-[#E9411B]">
-                Create account
-              </Link>
-            </p>
-          </>
-        )}
       </div>
     </div>
   );

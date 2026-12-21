@@ -254,9 +254,10 @@ export function AdminAnalyticsPage() {
         attributionControl: false,
       });
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 20,
-        subdomains: ['a', 'b', 'c'],
+      L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+        maxZoom: 21,
+        maxNativeZoom: 21,
+        subdomains: ['0', '1', '2', '3'],
       }).addTo(map);
 
       const heatGroup = L.featureGroup().addTo(map);

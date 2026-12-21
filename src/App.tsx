@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useEffect } from 'react';
+import { lazy, Suspense, useLayoutEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { LiveBroadcastProvider } from './contexts/LiveBroadcastContext';
@@ -11,7 +11,6 @@ import { OfflineStatusBanner } from './components/OfflineStatusBanner';
 import { SplashScreen } from './components/SplashScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useTrackVisitorPresence } from './services/presenceService';
-import { recordClientVisit } from './services/visitorStatsService';
 import './index.css';
 import './styles/design-tokens.css';
 
@@ -45,8 +44,6 @@ function ScrollToTop() {
 }
 
 // Lazy load page components to improve initial loading performance
-const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
-const RegisterPage = lazy(() => import('./pages/RegisterPage').then(m => ({ default: m.RegisterPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
 const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.HomePage })));
 const StoreDirectoryPage = lazy(() => import('./pages/StoreDirectoryPage').then(m => ({ default: m.StoreDirectoryPage })));
@@ -85,10 +82,14 @@ function PageLoader() {
 
 function PresenceTracker() {
   useTrackVisitorPresence();
-  useEffect(() => {
-    recordClientVisit();
-  }, []);
   return null;
+}
+
+function RedirectToAdminLogin() {
+  useLayoutEffect(() => {
+    window.location.replace('/admin/login');
+  }, []);
+  return <PageLoader />;
 }
 
 function App() {
@@ -106,9 +107,9 @@ function App() {
           <ErrorBoundary>
             <Suspense fallback={<PageLoader />}>
               <Routes>
-              {/* Public routes */}
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
+              {/* Redirect /login and /register directly to /admin/login */}
+              <Route path="/login" element={<RedirectToAdminLogin />} />
+              <Route path="/register" element={<RedirectToAdminLogin />} />
 
               {/* Public routes (no login required) */}
               <Route path="/" element={<HomePage />} />

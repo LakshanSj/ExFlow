@@ -1,9 +1,14 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
-import { ExhibitionProvider, useExhibition } from './contexts/ExhibitionContext';
+import { ExhibitionProvider } from './contexts/ExhibitionContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
-import { ExhibitionWorkspaceGuard } from './components/admin/ExhibitionWorkspaceGuard';
+import {
+  RequireAdministrator,
+  RequireExhibitionMembership,
+  RequirePermission,
+} from './components/admin/AdminRouteGuards';
+import { ExhibitionTeamPanel } from './components/admin/ExhibitionTeamPanel';
 import './index.css';
 import './styles/design-tokens.css';
 import './styles/admin-theme.css';
@@ -52,13 +57,12 @@ function PageLoader() {
   );
 }
 
-function OrganizerOnlyRoute({ children }: { children: ReactNode }) {
-  const { isExhibitionAdminOnly, loading } = useExhibition();
-  if (loading) return <PageLoader />;
-  if (isExhibitionAdminOnly) {
-    return <Navigate to="/exhibition/dashboard" replace />;
-  }
-  return <>{children}</>;
+function ExhibitionTeamPage() {
+  return (
+    <main className="admin-page">
+      <ExhibitionTeamPanel />
+    </main>
+  );
 }
 
 function AdminApp() {
@@ -70,7 +74,7 @@ function AdminApp() {
             {/* Public login route under the /admin basename -> matches /admin/login */}
             <Route path="/login" element={<LoginPage />} />
 
-            {/* Protected multi-exhibition organizer & exhibition administrator routes */}
+            {/* Protected multi-exhibition admin & staff routes */}
             <Route
               path="/*"
               element={
@@ -78,103 +82,46 @@ function AdminApp() {
                   <ExhibitionProvider>
                     <AdminLayout>
                       <Routes>
-                        {/* Organizer-Level Hub (Organization Admins only) */}
-                        <Route path="dashboard" element={<OrganizerOnlyRoute><OrganizerDashboardPage /></OrganizerOnlyRoute>} />
-                        <Route path="create" element={<OrganizerOnlyRoute><CreateExhibitionPage /></OrganizerOnlyRoute>} />
-                        <Route path="create/:id" element={<OrganizerOnlyRoute><CreateExhibitionPage /></OrganizerOnlyRoute>} />
-                        <Route path="venues" element={<OrganizerOnlyRoute><AdminVenuesPage /></OrganizerOnlyRoute>} />
+                        {/* Global Administrator Environment */}
+                        <Route path="dashboard" element={<RequireAdministrator><OrganizerDashboardPage /></RequireAdministrator>} />
+                        <Route path="exhibitions" element={<RequireAdministrator><OrganizerDashboardPage /></RequireAdministrator>} />
+                        <Route path="create" element={<RequireAdministrator><CreateExhibitionPage /></RequireAdministrator>} />
+                        <Route path="create/:id" element={<RequireAdministrator><CreateExhibitionPage /></RequireAdministrator>} />
+                        <Route path="venues" element={<RequireAdministrator><AdminVenuesPage /></RequireAdministrator>} />
+                        <Route path="users" element={<RequireAdministrator><AdminUsersPage /></RequireAdministrator>} />
+                        <Route path="onboarding" element={<RequireAdministrator><AdminOnboardingPage /></RequireAdministrator>} />
 
-                        {/* Exhibition-Specific Workspace */}
-                        <Route
-                          path="exhibition/dashboard"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="overview">
-                              <AdminDashboardPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route path="exhibition/details" element={<ExhibitionWorkspacePage section="details" />} />
-                        <Route path="exhibition/schedule" element={<ExhibitionWorkspacePage section="schedule" />} />
-                        <Route path="exhibition/settings" element={<ExhibitionWorkspacePage section="settings" />} />
+                        {/* Canonical Exhibition Administration Environment (/admin/exhibition/:exhibitionId/*) */}
+                        <Route path="exhibition/:exhibitionId/dashboard" element={<RequireExhibitionMembership><RequirePermission permission="overview"><AdminDashboardPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/events" element={<RequireExhibitionMembership><RequirePermission permission="schedule"><ExhibitionWorkspacePage section="schedule" /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/exhibitors" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminStoresPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/announcements" element={<RequireExhibitionMembership><RequirePermission permission="announcements"><AdminAnnouncementsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/map" element={<RequireExhibitionMembership><RequirePermission permission="map"><AdminNodesPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/visitors" element={<RequireExhibitionMembership><RequirePermission permission="visitors"><AdminVisitorsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/analytics" element={<RequireExhibitionMembership><RequirePermission permission="analytics"><AdminAnalyticsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/qr" element={<RequireExhibitionMembership><RequirePermission permission="qr"><AdminQrCenterPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/team" element={<RequireExhibitionMembership><RequirePermission permission="team"><ExhibitionTeamPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/:exhibitionId/settings" element={<RequireExhibitionMembership><RequirePermission permission="settings"><ExhibitionWorkspacePage section="settings" /></RequirePermission></RequireExhibitionMembership>} />
 
-                        {/* Legacy / Shared Management Routes scoped to selected exhibition */}
-                        <Route path="events" element={<AdminExhibitionsPage />} />
-                        <Route path="exhibitions" element={<AdminExhibitionsPage />} />
-                        <Route
-                          path="blocks"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="map">
-                              <AdminBlocksPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="stores"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="exhibitors">
-                              <AdminStoresPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="facilities"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="exhibitors">
-                              <AdminFacilitiesPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="categories"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="exhibitors">
-                              <AdminCategoriesPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="nodes"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="map">
-                              <AdminNodesPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="announcements"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="announcements">
-                              <AdminAnnouncementsPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="emergency"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="announcements">
-                              <AdminEmergencyPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="visitors"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="visitors">
-                              <AdminVisitorsPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route
-                          path="analytics"
-                          element={
-                            <ExhibitionWorkspaceGuard permission="analytics">
-                              <AdminAnalyticsPage />
-                            </ExhibitionWorkspaceGuard>
-                          }
-                        />
-                        <Route path="qr" element={<AdminQrCenterPage />} />
-                        <Route path="users" element={<OrganizerOnlyRoute><AdminUsersPage /></OrganizerOnlyRoute>} />
-                        <Route path="onboarding" element={<OrganizerOnlyRoute><AdminOnboardingPage /></OrganizerOnlyRoute>} />
+                        {/* Active-Exhibition Workspace Routes (preserved for backwards compatibility) */}
+                        <Route path="exhibition/dashboard" element={<RequireExhibitionMembership><RequirePermission permission="overview"><AdminDashboardPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/details" element={<RequireExhibitionMembership><RequirePermission permission="overview"><ExhibitionWorkspacePage section="details" /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/schedule" element={<RequireExhibitionMembership><RequirePermission permission="schedule"><ExhibitionWorkspacePage section="schedule" /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/team" element={<RequireExhibitionMembership><RequirePermission permission="team"><ExhibitionTeamPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="exhibition/settings" element={<RequireExhibitionMembership><RequirePermission permission="settings"><ExhibitionWorkspacePage section="settings" /></RequirePermission></RequireExhibitionMembership>} />
+
+                        <Route path="events" element={<RequireAdministrator><AdminExhibitionsPage /></RequireAdministrator>} />
+                        <Route path="blocks" element={<RequireExhibitionMembership><RequirePermission permission="map"><AdminBlocksPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="stores" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminStoresPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="facilities" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminFacilitiesPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="categories" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminCategoriesPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="nodes" element={<RequireExhibitionMembership><RequirePermission permission="map"><AdminNodesPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="announcements" element={<RequireExhibitionMembership><RequirePermission permission="announcements"><AdminAnnouncementsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="emergency" element={<RequireExhibitionMembership><RequirePermission permission="announcements"><AdminEmergencyPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="visitors" element={<RequireExhibitionMembership><RequirePermission permission="visitors"><AdminVisitorsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="analytics" element={<RequireExhibitionMembership><RequirePermission permission="analytics"><AdminAnalyticsPage /></RequirePermission></RequireExhibitionMembership>} />
+                        <Route path="qr" element={<RequireExhibitionMembership><RequirePermission permission="qr"><AdminQrCenterPage /></RequirePermission></RequireExhibitionMembership>} />
+
                         <Route path="*" element={<Navigate to="dashboard" replace />} />
                       </Routes>
                     </AdminLayout>

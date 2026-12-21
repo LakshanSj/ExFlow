@@ -55,7 +55,7 @@ interface PopularDestination {
 }
 
 export function AdminDashboardPage() {
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId, schemaReady, hasPermission } = useExhibition();
   const [stats, setStats] = useState<DashboardStats>({
     registeredCount: 0,
     anonymousCount: 0,
@@ -84,8 +84,6 @@ export function AdminDashboardPage() {
   const [premisesLat, setPremisesLat] = useState('6.535472');
   const [premisesLng, setPremisesLng] = useState('80.401000');
   const [premisesRadius, setPremisesRadius] = useState('150');
-  const [schoolBoundaryEnabled, setSchoolBoundaryEnabled] = useState(true);
-  const [allowBoundaryBypass, setAllowBoundaryBypass] = useState(true);
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
 
   const { realtimeCount } = useRealtimeOnlineCount();
@@ -104,7 +102,7 @@ export function AdminDashboardPage() {
   const [liveOutsideCount, setLiveOutsideCount] = useState('0');
   const [liveCounterSaving, setLiveCounterSaving] = useState(false);
 
-  const { stats: visitorStats, loading: visitorStatsLoading, saveStats: saveVisitorStatsData } = useVisitorStats();
+  const { stats: visitorStats, loading: visitorStatsLoading, saveStats: saveVisitorStatsData } = useVisitorStats(selectedExhibitionId);
   const [dayUserCountInput, setDayUserCountInput] = useState<string>('');
   const [allTimeUserCountInput, setAllTimeUserCountInput] = useState<string>('');
   const [visitorStatsSaving, setVisitorStatsSaving] = useState(false);
@@ -261,8 +259,6 @@ export function AdminDashboardPage() {
             setPremisesLat(String(parsed.premises_center_latitude ?? '6.535472'));
             setPremisesLng(String(parsed.premises_center_longitude ?? '80.401000'));
             setPremisesRadius(String(parsed.premises_radius_meters ?? '150'));
-            setSchoolBoundaryEnabled(parsed.school_boundary_enabled !== false);
-            setAllowBoundaryBypass(parsed.allow_boundary_bypass !== false);
             setGoogleMapsUrl(parsed.google_maps_url || '');
           } catch (e) {
             console.error('Error parsing settings:', e);
@@ -388,29 +384,6 @@ export function AdminDashboardPage() {
     }
   };
 
-  const handleQuickToggleBoundary = (enabled: boolean) => {
-    setSchoolBoundaryEnabled(enabled);
-    persistSettingsPayload(
-      {
-        entrance_latitude: parseFloat(entranceLat) || 6.53586,
-        entrance_longitude: parseFloat(entranceLng) || 80.40035,
-        entrance_threshold_meters: parseFloat(entranceThreshold) || 20,
-        exit_gate_node_id: exitGateNodeId || null,
-        exit_latitude: parseFloat(exitLat) || parseFloat(entranceLat) || 6.53586,
-        exit_longitude: parseFloat(exitLng) || parseFloat(entranceLng) || 80.40035,
-        exit_gate_label: exitGateLabel.trim() || 'Main Exit Gate',
-        premises_center_latitude: parseFloat(premisesLat) || 6.535472,
-        premises_center_longitude: parseFloat(premisesLng) || 80.401000,
-        premises_radius_meters: parseFloat(premisesRadius) || 150,
-        school_boundary_enabled: enabled,
-        show_school_boundary: enabled,
-        allow_boundary_bypass: allowBoundaryBypass,
-        google_maps_url: googleMapsUrl.trim(),
-      },
-      enabled ? 'Venue boundary enabled on map.' : 'Venue boundary hidden from map.'
-    );
-  };
-
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     const payload = {
@@ -424,16 +397,13 @@ export function AdminDashboardPage() {
       premises_center_latitude: parseFloat(premisesLat),
       premises_center_longitude: parseFloat(premisesLng),
       premises_radius_meters: parseFloat(premisesRadius),
-      school_boundary_enabled: schoolBoundaryEnabled,
-      show_school_boundary: schoolBoundaryEnabled,
-      allow_boundary_bypass: allowBoundaryBypass,
       google_maps_url: googleMapsUrl.trim(),
     };
     if (isNaN(payload.entrance_latitude) || isNaN(payload.entrance_longitude) || isNaN(payload.premises_radius_meters)) {
       alert('Please enter valid numeric coordinates and distance values.');
       return;
     }
-    persistSettingsPayload(payload, 'Navigation & boundary settings saved.');
+    persistSettingsPayload(payload, 'Navigation settings saved.');
   };
 
   const handleSaveLiveCounter = async (e: React.FormEvent) => {
@@ -506,12 +476,16 @@ export function AdminDashboardPage() {
         }
         actions={
           <>
-            <Link to="/nodes" className="btn btn-ghost btn-sm">
-              <Navigation2 size={14} /> Map Editor
-            </Link>
-            <Link to="/stores" className="btn btn-primary btn-sm">
-              <Store size={14} /> Manage Exhibitors
-            </Link>
+            {hasPermission('map') && (
+              <Link to="/nodes" className="btn btn-ghost btn-sm">
+                <Navigation2 size={14} /> Map Editor
+              </Link>
+            )}
+            {hasPermission('exhibitors') && (
+              <Link to="/stores" className="btn btn-primary btn-sm">
+                <Store size={14} /> Manage Exhibitors
+              </Link>
+            )}
           </>
         }
       />
@@ -579,11 +553,11 @@ export function AdminDashboardPage() {
       {/* Quick Actions */}
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem' }}>
         {[
-          { to: '/events', label: 'Manage Events', desc: 'Schedules & featured expos', icon: <CalendarDays size={16} color="#2563EB" /> },
-          { to: '/announcements', label: 'Publish Alert', desc: 'Send visitor notification', icon: <Megaphone size={16} color="#B45309" /> },
-          { to: '/emergency', label: 'Emergency & Streams', desc: 'Contacts & live video links', icon: <PhoneCall size={16} color="#BE123C" /> },
-          { to: '/analytics', label: 'Traffic & Heatmaps', desc: 'View crowd & route insights', icon: <BarChart3 size={16} color="#0F766E" /> },
-        ].map((q) => (
+          { to: '/events', label: 'Manage Events', desc: 'Schedules & featured expos', icon: <CalendarDays size={16} color="#2563EB" />, perm: 'schedule' as const },
+          { to: '/announcements', label: 'Publish Alert', desc: 'Send visitor notification', icon: <Megaphone size={16} color="#B45309" />, perm: 'announcements' as const },
+          { to: '/emergency', label: 'Emergency & Streams', desc: 'Contacts & live video links', icon: <PhoneCall size={16} color="#BE123C" />, perm: 'announcements' as const },
+          { to: '/analytics', label: 'Traffic & Heatmaps', desc: 'View crowd & route insights', icon: <BarChart3 size={16} color="#0F766E" />, perm: 'analytics' as const },
+        ].filter((q) => hasPermission(q.perm)).map((q) => (
           <Link
             key={q.to}
             to={q.to}
@@ -699,18 +673,6 @@ export function AdminDashboardPage() {
         exitGateLabel={exitGateLabel}
         setExitGateLabel={setExitGateLabel}
         availableNodes={availableNodes}
-        premisesLat={premisesLat}
-        setPremisesLat={setPremisesLat}
-        premisesLng={premisesLng}
-        setPremisesLng={setPremisesLng}
-        premisesRadius={premisesRadius}
-        setPremisesRadius={setPremisesRadius}
-        schoolBoundaryEnabled={schoolBoundaryEnabled}
-        onQuickToggleBoundary={handleQuickToggleBoundary}
-        allowBoundaryBypass={allowBoundaryBypass}
-        setAllowBoundaryBypass={setAllowBoundaryBypass}
-        googleMapsUrl={googleMapsUrl}
-        setGoogleMapsUrl={setGoogleMapsUrl}
         settingsSaving={settingsSaving}
         onSaveSettings={handleSaveSettings}
         liveSlots={liveSlots}

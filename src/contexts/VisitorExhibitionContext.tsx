@@ -22,6 +22,8 @@ import {
   fetchPublishedExhibitionBySlug,
 } from '../services/visitorExhibitionService';
 import { getExhibitionPublicPath } from '../utils/exhibitionSlug';
+import { isExhibitionPubliclyVisible } from '../utils/exhibitionPermissions';
+import { recordClientVisit } from '../services/visitorStatsService';
 
 interface VisitorExhibitionContextValue {
   exhibition: Exhibition | null;
@@ -74,6 +76,10 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
         setExhibition(null);
         setLoading(false);
         return;
+      }
+
+      if (isExhibitionPubliclyVisible(matched)) {
+        recordClientVisit(matched.id);
       }
 
       const bundle = await fetchExhibitionBundle(matched);
