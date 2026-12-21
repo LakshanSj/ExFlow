@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Edit2, Trash2, Search, Check, Navigation2, Network, Link2, RefreshCw, MapPin, Upload, Download, QrCode, Crosshair, Radio } from 'lucide-react';
 import { supabase, type NavigationNode, type NavigationEdge, type Store, type NodeType } from '../../lib/supabase';
+import { useExhibition } from '../../contexts/ExhibitionContext';
+import { scopeNodesForExhibition } from '../../services/visitorExhibitionService';
 import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
@@ -15,6 +17,7 @@ import { QrCodeModal } from '../../components/admin/QrCodeModal';
 import { type QrCalibrateTarget } from '../../utils/qrCodeGenerator';
 
 export function AdminNodesPage() {
+  const { selectedExhibitionId, selectedExhibition } = useExhibition();
   const [nodes, setNodes] = useState<NavigationNode[]>([]);
   const [edges, setEdges] = useState<NavigationEdge[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
@@ -206,9 +209,17 @@ export function AdminNodesPage() {
 
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function loadAllData() {
+    if (!selectedExhibitionId || !selectedExhibition) {
+      setNodes([]);
+      setEdges([]);
+      setStores([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       const [nodesRes, edgesRes, storesRes] = await Promise.all([
@@ -218,15 +229,24 @@ export function AdminNodesPage() {
           from_node:from_node_id (id, label),
           to_node:to_node_id (id, label)
         `),
-        supabase.from('stores').select('*').order('name'),
+        supabase.from('stores').select('*').eq('exhibition_id', selectedExhibitionId).order('name'),
       ]);
 
-      const sortedNodes = (nodesRes.data || []).sort((a, b) =>
+      const scopedStores = (storesRes.data || []) as Store[];
+      const storeIds = new Set(scopedStores.map((s) => s.id));
+      const { nodes: scopedNodes, edges: scopedEdges } = scopeNodesForExhibition(
+        (nodesRes.data || []) as NavigationNode[],
+        (edgesRes.data || []) as NavigationEdge[],
+        selectedExhibition,
+        storeIds
+      );
+
+      const sortedNodes = scopedNodes.sort((a, b) =>
         a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' })
       );
       setNodes(sortedNodes);
-      setEdges(edgesRes.data || []);
-      setStores(storesRes.data || []);
+      setEdges(scopedEdges);
+      setStores(scopedStores);
 
     } catch (err) {
       console.error('Error loading navigation nodes page data:', err);
@@ -322,6 +342,8 @@ export function AdminNodesPage() {
         floor: currentNode.floor || null,
         type: (currentNode.type as NodeType) || 'path',
         store_id: currentNode.store_id || null,
+        exhibition_id: currentNode.exhibition_id ?? selectedExhibitionId ?? null,
+        venue_id: currentNode.venue_id ?? selectedExhibition?.venue_id ?? null,
       };
 
       if (currentNode.id) {

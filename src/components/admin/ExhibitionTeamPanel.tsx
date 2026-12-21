@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Shield, Plus, Trash2, CheckCircle2, Edit2 } from 'lucide-react';
 import {
   supabase,
@@ -41,7 +41,7 @@ export function ExhibitionTeamPanel() {
   const [toast, setToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadTeam = async () => {
+  const loadTeam = useCallback(async () => {
     if (!selectedExhibition) {
       setMembers([]);
       return;
@@ -77,11 +77,11 @@ export function ExhibitionTeamPanel() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedExhibition]);
 
   useEffect(() => {
     loadTeam();
-  }, [selectedExhibition?.id]);
+  }, [loadTeam]);
 
   if (!selectedExhibition) return null;
 

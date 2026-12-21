@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Plus, Edit2, Trash2, Check, Megaphone, BellRing, PhoneCall } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Plus, Edit2, Trash2, Check, Megaphone, BellRing } from 'lucide-react';
 import { supabase, type Announcement } from '../../lib/supabase';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { useAuth } from '../../contexts/AuthContext';
@@ -25,18 +24,23 @@ export function AdminAnnouncementsPage() {
   const [isLive, setIsLive] = useState(false);
   const [broadcastingLoading, setBroadcastingLoading] = useState(false);
 
-  useEffect(() => {
-    fetchAnnouncements();
-  }, [selectedExhibitionId, schemaReady]);
+  const fetchAnnouncements = useCallback(async () => {
+    if (!selectedExhibitionId) {
+      setBroadcastId(null);
+      setIsLive(false);
+      setYoutubeUrl('');
+      setAnnouncements([]);
+      setLoading(false);
+      return;
+    }
 
-  async function fetchAnnouncements() {
     try {
       setLoading(true);
-      let query = supabase.from('announcements').select('*');
-      if (schemaReady && selectedExhibitionId) {
-        query = query.eq('exhibition_id', selectedExhibitionId);
-      }
-      const { data, error } = await query.order('created_at', { ascending: false });
+      const { data, error } = await supabase
+        .from('announcements')
+        .select('*')
+        .eq('exhibition_id', selectedExhibitionId)
+        .order('created_at', { ascending: false });
       if (error) throw error;
 
       // Extract current live broadcast status
@@ -48,6 +52,7 @@ export function AdminAnnouncementsPage() {
       } else {
         setBroadcastId(null);
         setIsLive(false);
+        setYoutubeUrl('');
       }
 
       // Only display actual user announcements in the management table
@@ -60,7 +65,11 @@ export function AdminAnnouncementsPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [selectedExhibitionId]);
+
+  useEffect(() => {
+    fetchAnnouncements();
+  }, [fetchAnnouncements]);
 
   function extractYoutubeId(urlOrId: string): string | null {
     if (!urlOrId) return null;
@@ -244,10 +253,6 @@ export function AdminAnnouncementsPage() {
           <p>Broadcast alerts, news, and safety guidelines to visitors</p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <Link to="/emergency" className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <PhoneCall size={16} />
-            Emergency &amp; Lives Settings
-          </Link>
           <button className="btn btn-primary" onClick={handleOpenAdd}>
             <Plus size={16} />
             Broadcast Announcement

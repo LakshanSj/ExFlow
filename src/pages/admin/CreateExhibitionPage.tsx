@@ -17,24 +17,27 @@ import {
   ExternalLink,
   Calendar,
   MapPin,
-  Store,
-  Tag,
-  Clock,
   Upload,
+  Eye,
+  EyeOff,
+  UserCheck,
 } from 'lucide-react';
 import {
   supabase,
-  type Category,
   type Exhibition,
-  type ExhibitionEvent,
   type ExhibitionStatus,
-  type Store as StoreType,
   type Venue,
   type VenueBuilding,
 } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
+import { FormMapPicker } from '../../components/admin/FormMapPicker';
+import { VenuePickerMap } from '../../components/admin/VenuePickerMap';
+import {
+  saveStaffRoleAssignment,
+  toDatabaseProfileRole,
+} from '../../services/exhibitionAssignmentService';
 import {
   getCanonicalExhibitionUrl,
   getExhibitionPublicPath,
@@ -44,11 +47,9 @@ import {
 const WIZARD_STEPS = [
   { id: 1, title: 'Basic Information' },
   { id: 2, title: 'Venue Selection' },
-  { id: 3, title: 'Configuration' },
+  { id: 3, title: 'Exhibition Admin' },
   { id: 4, title: 'Review & Publish' },
 ] as const;
-
-const BRAND_SWATCHES = ['#E9411B', '#111111', '#0F9D92', '#B45309', '#BE123C'];
 
 export function CreateExhibitionPage() {
   const { id: routeId } = useParams<{ id?: string }>();
@@ -99,21 +100,17 @@ export function CreateExhibitionPage() {
   const [bldgDraftName, setBldgDraftName] = useState('');
   const [bldgDraftFloors, setBldgDraftFloors] = useState(1);
 
-  // Step 3: Exhibition Configuration
-  const [brandColor, setBrandColor] = useState('#E9411B');
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [newCatName, setNewCatName] = useState('');
-  const [stalls, setStalls] = useState<StoreType[]>([]);
-  const [newStallName, setNewStallName] = useState('');
-  const [newStallFloor, setNewStallFloor] = useState('Ground Floor');
-  const [newStallCatId, setNewStallCatId] = useState('');
-  const [scheduleEvents, setScheduleEvents] = useState<ExhibitionEvent[]>([]);
-  const [newEventTitle, setNewEventTitle] = useState('');
-  const [newEventLocation, setNewEventLocation] = useState('');
-  const [newEventStart, setNewEventStart] = useState('');
-  const [newEventEnd, setNewEventEnd] = useState('');
+  // Step 3: Exhibition Admin
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [adminFullName, setAdminFullName] = useState('');
+  const [adminPhone, setAdminPhone] = useState('');
+  const [creatingAdmin, setCreatingAdmin] = useState(false);
+  const [assignedAdmins, setAssignedAdmins] = useState<Array<{ name: string; email: string }>>([]);
 
   // Step 4: Review & Publish
+  const [brandColor, setBrandColor] = useState('#E9411B');
   const [publishStatus, setPublishStatus] = useState<ExhibitionStatus>('published');
   const [savedExhibition, setSavedExhibition] = useState<Exhibition | null>(null);
   const [qrPngUrl, setQrPngUrl] = useState('');
@@ -168,23 +165,6 @@ export function CreateExhibitionPage() {
       .eq('venue_id', selectedVenueId)
       .then(({ count }) => setVenueNodeCount(count || 0));
   }, [selectedVenueId]);
-
-  // Load exhibition sub-resources when exhibitionId is available
-  useEffect(() => {
-    if (!exhibitionId) return;
-    const catQ = schemaReady
-      ? supabase.from('categories').select('*').eq('exhibition_id', exhibitionId).order('created_at')
-      : supabase.from('categories').select('*').order('created_at');
-    Promise.all([
-      catQ,
-      supabase.from('stores').select('*').eq('exhibition_id', exhibitionId).order('created_at'),
-      supabase.from('exhibition_events').select('*').eq('exhibition_id', exhibitionId).order('start_time'),
-    ]).then(([catRes, storeRes, evRes]) => {
-      if (!catRes.error) setCategories((catRes.data || []) as Category[]);
-      if (!storeRes.error) setStalls((storeRes.data || []) as StoreType[]);
-      if (!evRes.error) setScheduleEvents((evRes.data || []) as ExhibitionEvent[]);
-    });
-  }, [exhibitionId, schemaReady]);
 
   // Generate QR preview when savedExhibition exists or title changes
   const previewExhibition: Pick<Exhibition, 'id' | 'title'> | null = savedExhibition
@@ -380,6 +360,78 @@ export function CreateExhibitionPage() {
     }
   };
 
+  const handleCreateAndAssignAdmin = async (): Promise<boolean> => {
+    const cleanUsername = adminUsername.trim();
+    const cleanPassword = adminPassword.trim();
+    const cleanName = adminFullName.trim();
+    const cleanPhone = adminPhone.trim();
+
+    if (!cleanUsername) {
+      setError('Username or email is required for the Exhibition Admin.');
+      return false;
+    }
+    if (cleanPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return false;
+    }
+    if (!cleanName) {
+      setError('Full Name is required for the Exhibition Admin.');
+      return false;
+    }
+
+    let targetExhibitionId = exhibitionId;
+    if (!targetExhibitionId) {
+      const saved = await persistExhibition(savedExhibition?.status || 'draft');
+      if (!saved) return false;
+      targetExhibitionId = saved.id;
+    }
+
+    setCreatingAdmin(true);
+    setError(null);
+    try {
+      const dbRole = toDatabaseProfileRole('exhibition_admin');
+      const { error: rpcError } = await supabase.rpc('create_new_user', {
+        username_or_email: cleanUsername,
+        password_text: cleanPassword,
+        display_name_text: cleanName,
+        phone_text: cleanPhone,
+        role_text: dbRole,
+      });
+      if (rpcError) throw rpcError;
+
+      const formattedEmail = cleanUsername.includes('@')
+        ? cleanUsername.toLowerCase()
+        : `${cleanUsername.toLowerCase()}@exnav.local`;
+      const { data: createdProf } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('email', formattedEmail)
+        .maybeSingle();
+
+      if (createdProf?.id) {
+        await saveStaffRoleAssignment({
+          userId: createdProf.id,
+          staffRole: 'exhibition_admin',
+          exhibitionIds: [targetExhibitionId],
+          schemaReady,
+        });
+      }
+
+      setAssignedAdmins((prev) => [...prev, { name: cleanName, email: formattedEmail }]);
+      setAdminUsername('');
+      setAdminPassword('');
+      setAdminFullName('');
+      setAdminPhone('');
+      setStatusMessage(`Exhibition Admin "${cleanName}" created and assigned to this exhibition.`);
+      return true;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to create Exhibition Admin account.');
+      return false;
+    } finally {
+      setCreatingAdmin(false);
+    }
+  };
+
   const handleNextStep = async () => {
     if (step === 1 && !title.trim()) {
       setError('Exhibition name is required.');
@@ -387,9 +439,18 @@ export function CreateExhibitionPage() {
     }
     setError(null);
     if (step === 2) {
-      // Ensure draft exists before configuring categories/stalls/schedule in Step 3
+      // Save draft when finishing Venue Selection before Exhibition Admin / Review
       const saved = await persistExhibition(savedExhibition?.status || 'draft');
       if (!saved) return;
+    }
+    if (step === 3) {
+      const hasAdminInput = Boolean(
+        adminUsername.trim() || adminPassword.trim() || adminFullName.trim() || adminPhone.trim()
+      );
+      if (hasAdminInput) {
+        const ok = await handleCreateAndAssignAdmin();
+        if (!ok) return;
+      }
     }
     setStep((s) => Math.min(4, s + 1));
   };
@@ -411,80 +472,6 @@ export function CreateExhibitionPage() {
           : `"${saved.title}" is Published and accessible via its public URL & QR code.`
       );
     }
-  };
-
-  const handleAddCategory = async () => {
-    if (!newCatName.trim() || !exhibitionId) return;
-    const catPayload: Record<string, unknown> = { name: newCatName.trim(), color: brandColor };
-    if (schemaReady) {
-      catPayload.exhibition_id = exhibitionId;
-    }
-    const { data, error: err } = await supabase
-      .from('categories')
-      .insert(catPayload)
-      .select()
-      .single();
-    if (!err && data) {
-      setCategories((prev) => [...prev, data as Category]);
-      setNewCatName('');
-    }
-  };
-
-  const handleRemoveCategory = async (catId: string) => {
-    await supabase.from('categories').delete().eq('id', catId);
-    setCategories((prev) => prev.filter((c) => c.id !== catId));
-  };
-
-  const handleAddStall = async () => {
-    if (!newStallName.trim() || !exhibitionId) return;
-    const { data, error: err } = await supabase
-      .from('stores')
-      .insert({
-        name: newStallName.trim(),
-        exhibition_id: exhibitionId,
-        category_id: newStallCatId || null,
-        floor: newStallFloor || 'Ground Floor',
-        is_active: true,
-        created_by: user?.id || null,
-      })
-      .select()
-      .single();
-    if (!err && data) {
-      setStalls((prev) => [...prev, data as StoreType]);
-      setNewStallName('');
-    }
-  };
-
-  const handleRemoveStall = async (stallId: string) => {
-    await supabase.from('stores').delete().eq('id', stallId);
-    setStalls((prev) => prev.filter((s) => s.id !== stallId));
-  };
-
-  const handleAddScheduleEvent = async () => {
-    if (!newEventTitle.trim() || !exhibitionId) return;
-    const fallbackStart = startDate ? `${startDate}T10:00:00` : new Date().toISOString();
-    const fallbackEnd = startDate ? `${startDate}T11:00:00` : new Date(Date.now() + 3600000).toISOString();
-    const { data, error: err } = await supabase
-      .from('exhibition_events')
-      .insert({
-        exhibition_id: exhibitionId,
-        title: newEventTitle.trim(),
-        location: newEventLocation.trim() || 'Main Stage',
-        start_time: newEventStart ? new Date(newEventStart).toISOString() : fallbackStart,
-        end_time: newEventEnd ? new Date(newEventEnd).toISOString() : fallbackEnd,
-      })
-      .select()
-      .single();
-    if (!err && data) {
-      setScheduleEvents((prev) => [...prev, data as ExhibitionEvent]);
-      setNewEventTitle('');
-      setNewEventLocation('');
-    }
-  };
-
-  const handleRemoveScheduleEvent = async (evId: string) => {
-    await supabase.from('exhibition_events').delete().eq('id', evId);
-    setScheduleEvents((prev) => prev.filter((e) => e.id !== evId));
   };
 
   const handleCopyPublicUrl = async () => {
@@ -510,7 +497,7 @@ export function CreateExhibitionPage() {
     <main className="admin-page">
       <AdminPageHeader
         title={exhibitionId ? `Configure: ${title || 'Draft Exhibition'}` : 'Create New Exhibition'}
-        subtitle="Multi-step setup: basic details, reusable venue & floor selection, exhibitors, and QR publishing."
+        subtitle="Initial setup: basic details, reusable venue & floor selection, and QR publishing."
         actions={
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <Link to="/dashboard" className="btn btn-ghost btn-sm" style={{ textDecoration: 'none' }}>
@@ -828,6 +815,12 @@ export function CreateExhibitionPage() {
                     </select>
                   </div>
 
+                  <VenuePickerMap
+                    venues={venues}
+                    selectedVenueId={selectedVenueId}
+                    onSelectVenue={setSelectedVenueId}
+                  />
+
                   {selectedVenueObj && (
                     <div
                       style={{
@@ -961,6 +954,20 @@ export function CreateExhibitionPage() {
                   />
                 </div>
 
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <div className="admin-label" style={{ marginBottom: '0.4rem' }}>
+                    Select Venue Location on Map
+                  </div>
+                  <FormMapPicker
+                    latitude={parseFloat(newVenueLat) || 6.535472}
+                    longitude={parseFloat(newVenueLng) || 80.401}
+                    onChange={(lat, lng) => {
+                      setNewVenueLat(String(lat));
+                      setNewVenueLng(String(lng));
+                    }}
+                  />
+                </div>
+
                 <div style={{ gridColumn: '1 / -1', padding: '0.85rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB' }}>
                   <div className="admin-label" style={{ marginBottom: '0.5rem' }}>Buildings &amp; Floors</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.65rem' }}>
@@ -1031,222 +1038,121 @@ export function CreateExhibitionPage() {
           </div>
         )}
 
-        {/* ── STEP 3: EXHIBITION CONFIGURATION ───────────────────────── */}
+        {/* ── STEP 3: EXHIBITION ADMIN ───────────────────────────────── */}
         {step === 3 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.35rem' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Step 3 · Exhibition Configuration</h2>
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Step 3 · Exhibition Admin</h2>
               <p style={{ margin: '0.25rem 0 0', fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>
-                Customize branding, categories, initial exhibitors/stalls, and schedule items for this exhibition.
+                Create an Exhibition Admin account and automatically assign it to manage this exhibition (or click Save &amp; Continue to skip).
               </p>
             </div>
 
-            {/* Brand Accent */}
-            <div>
-              <div className="admin-label">Exhibition Accent Color</div>
-              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                {BRAND_SWATCHES.map((swatch) => (
-                  <button
-                    key={swatch}
-                    type="button"
-                    onClick={() => setBrandColor(swatch)}
-                    aria-label={`Select accent color ${swatch}`}
-                    style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: '6px',
-                      background: swatch,
-                      border: brandColor === swatch ? '2.5px solid #111111' : '1px solid #D6D3CB',
-                      cursor: 'pointer',
-                    }}
-                  />
+            {assignedAdmins.length > 0 && (
+              <div style={{ padding: '0.85rem 1rem', borderRadius: '8px', background: '#F0FDF9', border: '1px solid #0F9D92', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#065F46', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <UserCheck size={15} />
+                  Assigned Exhibition Admins ({assignedAdmins.length})
+                </div>
+                {assignedAdmins.map((a, idx) => (
+                  <div key={`${a.email}-${idx}`} style={{ fontSize: '0.8rem', color: '#065F46' }}>
+                    <strong>{a.name}</strong> ({a.email}) · Role: <strong>Exhibition Admin</strong>
+                  </div>
                 ))}
               </div>
-            </div>
+            )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '1rem' }}>
-              {/* Categories */}
-              <div style={{ padding: '1rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, marginBottom: '0.65rem' }}>
-                  <Tag size={15} color="#E9411B" />
-                  <span>Categories ({categories.length})</span>
-                </div>
-                <div style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.65rem' }}>
-                  <input
-                    type="text"
-                    className="admin-input"
-                    placeholder="e.g. Robotics, AI, Food..."
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                  />
-                  <button type="button" className="btn btn-primary btn-sm" onClick={handleAddCategory}>
-                    Add
-                  </button>
-                </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                  {categories.map((c) => (
-                    <span
-                      key={c.id}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        padding: '0.25rem 0.55rem',
-                        borderRadius: '5px',
-                        background: '#FFFFFF',
-                        border: '1px solid #D6D3CB',
-                        fontSize: '0.76rem',
-                        fontWeight: 600,
-                      }}
-                    >
-                      {c.name}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCategory(c.id)}
-                        style={{ border: 'none', background: 'none', cursor: 'pointer', padding: 0, color: '#E9411B' }}
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Exhibitors & Stalls */}
-              <div style={{ padding: '1rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, marginBottom: '0.65rem' }}>
-                  <Store size={15} color="#E9411B" />
-                  <span>Exhibitors &amp; Stalls ({stalls.length})</span>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.65rem' }}>
-                  <input
-                    type="text"
-                    className="admin-input"
-                    placeholder="Exhibitor / Booth name"
-                    value={newStallName}
-                    onChange={(e) => setNewStallName(e.target.value)}
-                  />
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
-                    <select
-                      className="admin-input"
-                      value={newStallCatId}
-                      onChange={(e) => setNewStallCatId(e.target.value)}
-                    >
-                      <option value="">Category (optional)</option>
-                      {categories.map((c) => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      className="admin-input"
-                      value={newStallFloor}
-                      onChange={(e) => setNewStallFloor(e.target.value)}
-                      placeholder="Floor"
-                    />
-                    <button type="button" className="btn btn-primary btn-sm" onClick={handleAddStall}>
-                      Add
-                    </button>
-                  </div>
-                </div>
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  {stalls.map((s) => (
-                    <li
-                      key={s.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0.35rem 0.55rem',
-                        borderRadius: '5px',
-                        background: '#FFFFFF',
-                        border: '1px solid #D6D3CB',
-                        fontSize: '0.78rem',
-                      }}
-                    >
-                      <span><strong>{s.name}</strong> · {s.floor || 'Floor 1'}</span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveStall(s.id)}
-                        style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#E9411B' }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            {/* Schedule */}
-            <div style={{ padding: '1rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 700, marginBottom: '0.65rem' }}>
-                <Clock size={15} color="#E9411B" />
-                <span>Exhibition Schedule ({scheduleEvents.length})</span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.5rem', marginBottom: '0.65rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
+              <div>
+                <label className="admin-label" htmlFor="step-admin-username">Username or Email *</label>
                 <input
+                  id="step-admin-username"
                   type="text"
                   className="admin-input"
-                  placeholder="Session title (e.g. Opening Keynote)"
-                  value={newEventTitle}
-                  onChange={(e) => setNewEventTitle(e.target.value)}
+                  value={adminUsername}
+                  onChange={(e) => setAdminUsername(e.target.value)}
+                  placeholder="e.g. admin or admin@example.com"
                 />
-                <input
-                  type="text"
-                  className="admin-input"
-                  placeholder="Stage / Location"
-                  value={newEventLocation}
-                  onChange={(e) => setNewEventLocation(e.target.value)}
-                />
-                <input
-                  type="datetime-local"
-                  className="admin-input"
-                  value={newEventStart}
-                  onChange={(e) => setNewEventStart(e.target.value)}
-                />
-                <div style={{ display: 'flex', gap: '0.4rem' }}>
+              </div>
+
+              <div>
+                <label className="admin-label" htmlFor="step-admin-password">Password *</label>
+                <div style={{ position: 'relative' }}>
                   <input
-                    type="datetime-local"
+                    id="step-admin-password"
+                    type={showAdminPassword ? 'text' : 'password'}
                     className="admin-input"
-                    value={newEventEnd}
-                    onChange={(e) => setNewEventEnd(e.target.value)}
+                    value={adminPassword}
+                    onChange={(e) => setAdminPassword(e.target.value)}
+                    placeholder="Min. 6 characters"
+                    style={{ paddingRight: '2.5rem' }}
                   />
-                  <button type="button" className="btn btn-primary btn-sm" onClick={handleAddScheduleEvent}>
-                    Add
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPassword((v) => !v)}
+                    style={{
+                      position: 'absolute',
+                      right: '0.75rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--color-muted)',
+                      cursor: 'pointer',
+                      padding: 0,
+                      lineHeight: 1,
+                    }}
+                    aria-label={showAdminPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showAdminPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
               </div>
-              {scheduleEvents.length > 0 && (
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                  {scheduleEvents.map((ev) => (
-                    <li
-                      key={ev.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0.4rem 0.6rem',
-                        borderRadius: '5px',
-                        background: '#FFFFFF',
-                        border: '1px solid #D6D3CB',
-                        fontSize: '0.78rem',
-                      }}
-                    >
-                      <span>
-                        <strong>{ev.title}</strong> ({ev.location || 'Main Stage'})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveScheduleEvent(ev.id)}
-                        style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#E9411B' }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+
+              <div>
+                <label className="admin-label" htmlFor="step-admin-name">Full Name *</label>
+                <input
+                  id="step-admin-name"
+                  type="text"
+                  className="admin-input"
+                  value={adminFullName}
+                  onChange={(e) => setAdminFullName(e.target.value)}
+                  placeholder="e.g. John Doe"
+                />
+              </div>
+
+              <div>
+                <label className="admin-label" htmlFor="step-admin-phone">Phone Number</label>
+                <input
+                  id="step-admin-phone"
+                  type="text"
+                  className="admin-input"
+                  value={adminPhone}
+                  onChange={(e) => setAdminPhone(e.target.value)}
+                  placeholder="e.g. +1234567890"
+                />
+              </div>
+
+              <div style={{ gridColumn: '1 / -1' }}>
+                <span className="admin-label">Account Role</span>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    padding: '0.45rem 0.8rem',
+                    borderRadius: '6px',
+                    background: '#FAF9F6',
+                    border: '1px solid #D6D3CB',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    color: '#111111',
+                  }}
+                >
+                  <UserCheck size={15} color="#E9411B" />
+                  Exhibition Admin (automatically assigned to {title || 'this exhibition'})
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1258,7 +1164,7 @@ export function CreateExhibitionPage() {
               <div>
                 <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800 }}>Step 4 · Review &amp; Publish</h2>
                 <p style={{ margin: '0.25rem 0 0', fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>
-                  Preview your exhibition configuration, save as a draft, or publish to generate the public visitor link and QR code.
+                  Preview your exhibition setup, save as a draft, or publish to generate the public visitor link and QR code.
                 </p>
               </div>
 
@@ -1273,8 +1179,6 @@ export function CreateExhibitionPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.55rem', fontSize: '0.8rem' }}>
                   <div><Calendar size={13} style={{ display: 'inline', marginRight: 4 }} /> {startDate || 'TBA'} – {endDate || 'TBA'}</div>
                   <div><MapPin size={13} style={{ display: 'inline', marginRight: 4 }} /> {selectedVenueObj?.name || 'No venue linked'}</div>
-                  <div><Tag size={13} style={{ display: 'inline', marginRight: 4 }} /> {categories.length} categories</div>
-                  <div><Store size={13} style={{ display: 'inline', marginRight: 4 }} /> {stalls.length} exhibitors</div>
                 </div>
               </div>
 
@@ -1410,9 +1314,9 @@ export function CreateExhibitionPage() {
               type="button"
               className="btn btn-primary btn-sm"
               onClick={handleNextStep}
-              disabled={saving}
+              disabled={saving || creatingAdmin}
             >
-              <span>{saving ? 'Saving...' : 'Save & Continue'}</span>
+              <span>{saving || creatingAdmin ? 'Saving...' : 'Save & Continue'}</span>
               <ChevronRight size={14} />
             </button>
           )}

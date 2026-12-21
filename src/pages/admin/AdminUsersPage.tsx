@@ -8,6 +8,7 @@ import {
 } from '../../lib/supabase';
 import { AdminTable } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
+import { ExhibitionMultiSelectDropdown } from '../../components/admin/ExhibitionMultiSelectDropdown';
 import { useAuth } from '../../contexts/AuthContext';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 import {
@@ -613,25 +614,11 @@ export function AdminUsersPage() {
             {isExhibitionScopedRole(editStaffRole) && (
               <div className="form-group">
                 <span className="form-label">Assigned Exhibitions *</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
-                  {exhibitions.map((ex) => {
-                    const selected = editExhibitionIds.includes(ex.id);
-                    return (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        onClick={() =>
-                          setEditExhibitionIds((prev) =>
-                            prev.includes(ex.id) ? prev.filter((id) => id !== ex.id) : [...prev, ex.id]
-                          )
-                        }
-                        className={selected ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
-                      >
-                        {ex.title}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ExhibitionMultiSelectDropdown
+                  exhibitions={exhibitions}
+                  selectedIds={editExhibitionIds}
+                  onChange={setEditExhibitionIds}
+                />
                 <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
                   {ADMIN_ROLE_LABELS[editStaffRole]} accounts can access only their assigned exhibitions.
                 </p>
@@ -879,25 +866,11 @@ export function AdminUsersPage() {
             {isExhibitionScopedRole(addRole) && (
               <div className="form-group">
                 <span className="form-label">Assign Exhibitions *</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
-                  {exhibitions.map((ex) => {
-                    const selected = addExhibitionIds.includes(ex.id);
-                    return (
-                      <button
-                        key={ex.id}
-                        type="button"
-                        onClick={() =>
-                          setAddExhibitionIds((prev) =>
-                            prev.includes(ex.id) ? prev.filter((id) => id !== ex.id) : [...prev, ex.id]
-                          )
-                        }
-                        className={selected ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
-                      >
-                        {ex.title}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ExhibitionMultiSelectDropdown
+                  exhibitions={exhibitions}
+                  selectedIds={addExhibitionIds}
+                  onChange={setAddExhibitionIds}
+                />
                 <p style={{ fontSize: '0.74rem', color: 'var(--color-muted)', margin: '0.3rem 0 0' }}>
                   This {ADMIN_ROLE_LABELS[addRole]} will only be able to view and edit the selected exhibitions.
                 </p>

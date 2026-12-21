@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Compass, CalendarDays, Map, Heart, User, Shield, Store } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useHasAdminAccess } from '../../hooks/useHasAdminAccess';
 import { VisitorBottomNav } from './VisitorBottomNav';
 import '../../styles/visitor-theme.css';
 
@@ -22,15 +23,18 @@ export function VisitorShell({
 }: VisitorShellProps) {
   const { pathname } = useLocation();
   const { user, profile } = useAuth();
+  const hasAdminAccess = useHasAdminAccess();
 
   const desktopLinks = [
     { label: 'Discover', to: '/', icon: Compass, active: pathname === '/' },
     { label: 'Exhibitions', to: '/exhibitions', icon: CalendarDays, active: pathname.startsWith('/exhibitions') || pathname.startsWith('/e/') },
     { label: 'Map', to: '/map', icon: Map, active: pathname === '/map' },
     { label: 'Directory', to: '/stores', icon: Heart, active: pathname.startsWith('/stores') },
-    user
-      ? { label: 'Profile', to: '/profile', icon: User, active: pathname === '/profile', external: false }
-      : { label: 'Sign In', to: '/admin/login', icon: User, active: false, external: true },
+    ...(!user
+      ? [{ label: 'Sign In', to: '/admin/login', icon: User, active: false, external: true }]
+      : !hasAdminAccess
+        ? [{ label: 'Profile', to: '/profile', icon: User, active: pathname === '/profile', external: false }]
+        : []),
   ];
 
   return (
@@ -84,7 +88,7 @@ export function VisitorShell({
                 <span>Exhibitor Portal</span>
               </Link>
             )}
-            {profile?.role === 'admin' && (
+            {hasAdminAccess && (
               <a
                 href="/admin/"
                 className="inline-flex items-center gap-1.5 ml-2 px-3 py-2 rounded-[8px] text-[13px] font-semibold bg-[#10233F] text-white no-underline hover:bg-[#172B4D] transition-colors"

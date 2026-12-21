@@ -48,7 +48,14 @@ ALTER TABLE public.exhibitions
   ADD COLUMN IF NOT EXISTS organization_id uuid REFERENCES public.organizations(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS venue_id        uuid REFERENCES public.venues(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS slug            text,
-  ADD COLUMN IF NOT EXISTS status          text NOT NULL DEFAULT 'published';
+  ADD COLUMN IF NOT EXISTS status          text NOT NULL DEFAULT 'published',
+  ADD COLUMN IF NOT EXISTS opening_time    text,
+  ADD COLUMN IF NOT EXISTS closing_time    text,
+  ADD COLUMN IF NOT EXISTS contact_email   text,
+  ADD COLUMN IF NOT EXISTS contact_phone   text,
+  ADD COLUMN IF NOT EXISTS brand_color     text DEFAULT '#E9411B',
+  ADD COLUMN IF NOT EXISTS selected_floors jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS selected_node_ids jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS public.exhibition_members (
   id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -318,6 +325,17 @@ CREATE POLICY "Admins can manage organizations"
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
+DROP POLICY IF EXISTS "Public can read venues" ON public.venues;
+CREATE POLICY "Public can read venues"
+  ON public.venues FOR SELECT
+  USING (true);
+
+DROP POLICY IF EXISTS "Admins can manage venues" ON public.venues;
+CREATE POLICY "Admins can manage venues"
+  ON public.venues FOR ALL
+  USING (public.is_admin())
+  WITH CHECK (public.is_admin());
+
 DROP POLICY IF EXISTS "Org admins can manage org memberships" ON public.organization_members;
 CREATE POLICY "Org admins can manage org memberships"
   ON public.organization_members FOR ALL
@@ -330,6 +348,7 @@ CREATE POLICY "Users can read own or managed exhibition memberships"
   ON public.exhibition_members FOR SELECT
   USING (user_id = auth.uid() OR public.is_exhibition_admin(exhibition_id));
 
+DROP POLICY IF EXISTS "Exhibition admins can manage staff memberships" ON public.exhibition_members;
 CREATE POLICY "Exhibition admins can manage staff memberships"
   ON public.exhibition_members FOR INSERT
   WITH CHECK (
@@ -337,6 +356,7 @@ CREATE POLICY "Exhibition admins can manage staff memberships"
     OR (public.is_exhibition_admin(exhibition_id) AND role = 'staff')
   );
 
+DROP POLICY IF EXISTS "Exhibition admins can update staff memberships" ON public.exhibition_members;
 CREATE POLICY "Exhibition admins can update staff memberships"
   ON public.exhibition_members FOR UPDATE
   USING (
@@ -348,6 +368,7 @@ CREATE POLICY "Exhibition admins can update staff memberships"
     OR (public.is_exhibition_admin(exhibition_id) AND role = 'staff')
   );
 
+DROP POLICY IF EXISTS "Exhibition admins can remove staff memberships" ON public.exhibition_members;
 CREATE POLICY "Exhibition admins can remove staff memberships"
   ON public.exhibition_members FOR DELETE
   USING (
@@ -404,3 +425,5 @@ DROP POLICY IF EXISTS "Organizers can read exhibition visitor locations" ON publ
 CREATE POLICY "Organizers can read exhibition visitor locations"
   ON public.visitor_locations FOR SELECT
   USING (public.has_exhibition_permission(exhibition_id, 'visitors'));
+
+NOTIFY pgrst, 'reload schema';

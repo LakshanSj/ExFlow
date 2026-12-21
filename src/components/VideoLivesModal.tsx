@@ -10,9 +10,10 @@ import {
 interface VideoLivesModalProps {
   isOpen: boolean;
   onClose: () => void;
+  exhibitionId?: string | null;
 }
 
-export function VideoLivesModal({ isOpen, onClose }: VideoLivesModalProps) {
+export function VideoLivesModal({ isOpen, onClose, exhibitionId }: VideoLivesModalProps) {
   const [config, setConfig] = useState<VideoLivesConfig>(DEFAULT_VIDEO_LIVES);
 
   useEffect(() => {
@@ -20,7 +21,7 @@ export function VideoLivesModal({ isOpen, onClose }: VideoLivesModalProps) {
 
     let mounted = true;
 
-    fetchVideoLivesConfig().then((data) => {
+    fetchVideoLivesConfig(exhibitionId).then((data) => {
       if (mounted) {
         setConfig(data);
       }
@@ -29,7 +30,13 @@ export function VideoLivesModal({ isOpen, onClose }: VideoLivesModalProps) {
     const handleUpdated = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail && typeof detail === 'object') {
-        setConfig(detail);
+        if ('config' in detail && detail.config) {
+          if (!exhibitionId || detail.exhibitionId === exhibitionId) {
+            setConfig(detail.config as VideoLivesConfig);
+          }
+        } else {
+          setConfig(detail as VideoLivesConfig);
+        }
       }
     };
     window.addEventListener('video-lives-updated', handleUpdated);

@@ -14,6 +14,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { AdminModal } from '../../components/admin/AdminModal';
+import { useExhibition } from '../../contexts/ExhibitionContext';
 import {
   fetchEmergencyContacts,
   saveEmergencyContacts,
@@ -26,6 +27,7 @@ import {
 } from '../../services/appSettingsService';
 
 export function AdminEmergencyPage() {
+  const { selectedExhibitionId } = useExhibition();
   // Video Lives state
   const [videoConfig, setVideoConfig] = useState<VideoLivesConfig>(DEFAULT_VIDEO_LIVES);
   const [videoSaving, setVideoSaving] = useState(false);
@@ -44,14 +46,21 @@ export function AdminEmergencyPage() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function loadData() {
+    if (!selectedExhibitionId) {
+      setContacts(DEFAULT_EMERGENCY_CONTACTS);
+      setVideoConfig(DEFAULT_VIDEO_LIVES);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       const [contactsData, videoData] = await Promise.all([
-        fetchEmergencyContacts(),
-        fetchVideoLivesConfig(),
+        fetchEmergencyContacts(selectedExhibitionId),
+        fetchVideoLivesConfig(selectedExhibitionId),
       ]);
       setContacts(contactsData);
       setVideoConfig(videoData);
@@ -65,10 +74,11 @@ export function AdminEmergencyPage() {
   // ── Video Lives Handlers ────────────────────────────────────
   const handleSaveVideoLives = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedExhibitionId) return;
     setVideoSaving(true);
     setVideoSuccess(false);
     try {
-      await saveVideoLivesConfig(videoConfig);
+      await saveVideoLivesConfig(videoConfig, selectedExhibitionId);
       setVideoSuccess(true);
       setTimeout(() => setVideoSuccess(false), 3000);
     } catch (err) {
@@ -137,7 +147,7 @@ export function AdminEmergencyPage() {
       }
 
       setContacts(updatedList);
-      await saveEmergencyContacts(updatedList);
+      await saveEmergencyContacts(updatedList, selectedExhibitionId);
       setIsModalOpen(false);
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Save failed');
@@ -152,7 +162,7 @@ export function AdminEmergencyPage() {
       setSubmitting(true);
       const updatedList = contacts.filter((c) => c.id !== currentContact.id);
       setContacts(updatedList);
-      await saveEmergencyContacts(updatedList);
+      await saveEmergencyContacts(updatedList, selectedExhibitionId);
       setIsDeleteModalOpen(false);
     } catch (err) {
       console.error('Delete failed:', err);
@@ -166,7 +176,7 @@ export function AdminEmergencyPage() {
       c.id === contact.id ? { ...c, is_active: !c.is_active } : c
     );
     setContacts(updatedList);
-    await saveEmergencyContacts(updatedList);
+    await saveEmergencyContacts(updatedList, selectedExhibitionId);
   };
 
   const renderIcon = (icon?: string) => {
@@ -246,14 +256,14 @@ export function AdminEmergencyPage() {
                 />
                 YouTube Live URL
               </label>
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.35rem' }}>
                 <input
                   type="url"
-                  className="form-control"
+                  className="admin-input"
                   placeholder="https://www.youtube.com/watch?v=... or @channel/live"
                   value={videoConfig.youtube_url}
                   onChange={(e) => setVideoConfig({ ...videoConfig, youtube_url: e.target.value })}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                 />
                 {videoConfig.youtube_url && (
                   <a
@@ -262,7 +272,15 @@ export function AdminEmergencyPage() {
                     rel="noopener noreferrer"
                     className="btn btn-ghost btn-sm"
                     title="Test YouTube link"
-                    style={{ display: 'flex', alignItems: 'center' }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      height: '38px',
+                      width: '38px',
+                      padding: 0,
+                    }}
                   >
                     <ExternalLink size={15} />
                   </a>
@@ -287,14 +305,14 @@ export function AdminEmergencyPage() {
                 />
                 Facebook Live URL
               </label>
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.35rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.35rem' }}>
                 <input
                   type="url"
-                  className="form-control"
+                  className="admin-input"
                   placeholder="https://www.facebook.com/.../live"
                   value={videoConfig.facebook_url}
                   onChange={(e) => setVideoConfig({ ...videoConfig, facebook_url: e.target.value })}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                 />
                 {videoConfig.facebook_url && (
                   <a
@@ -303,7 +321,15 @@ export function AdminEmergencyPage() {
                     rel="noopener noreferrer"
                     className="btn btn-ghost btn-sm"
                     title="Test Facebook link"
-                    style={{ display: 'flex', alignItems: 'center' }}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                      height: '38px',
+                      width: '38px',
+                      padding: 0,
+                    }}
                   >
                     <ExternalLink size={15} />
                   </a>

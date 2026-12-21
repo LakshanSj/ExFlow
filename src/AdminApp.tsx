@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
-import { ExhibitionProvider } from './contexts/ExhibitionContext';
+import { ExhibitionProvider, useExhibition } from './contexts/ExhibitionContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import {
   RequireAdministrator,
@@ -23,7 +23,6 @@ const AdminVenuesPage = lazy(() => import('./pages/admin/AdminVenuesPage').then(
 const ExhibitionWorkspacePage = lazy(() => import('./pages/admin/ExhibitionWorkspacePage').then(m => ({ default: m.ExhibitionWorkspacePage })));
 
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
-const AdminExhibitionsPage = lazy(() => import('./pages/admin/AdminExhibitionsPage').then(m => ({ default: m.AdminExhibitionsPage })));
 const AdminBlocksPage = lazy(() => import('./pages/admin/AdminBlocksPage').then(m => ({ default: m.AdminBlocksPage })));
 const AdminStoresPage = lazy(() => import('./pages/admin/AdminStoresPage').then(m => ({ default: m.AdminStoresPage })));
 const AdminFacilitiesPage = lazy(() => import('./pages/admin/AdminFacilitiesPage').then(m => ({ default: m.AdminFacilitiesPage })));
@@ -63,6 +62,12 @@ function ExhibitionTeamPage() {
       <ExhibitionTeamPanel />
     </main>
   );
+}
+
+function AdminHomeRedirect() {
+  const { isAdministrator, loading } = useExhibition();
+  if (loading && !isAdministrator) return <PageLoader />;
+  return <Navigate to={isAdministrator ? '/dashboard' : '/exhibition/dashboard'} replace />;
 }
 
 function AdminApp() {
@@ -110,7 +115,7 @@ function AdminApp() {
                         <Route path="exhibition/team" element={<RequireExhibitionMembership><RequirePermission permission="team"><ExhibitionTeamPage /></RequirePermission></RequireExhibitionMembership>} />
                         <Route path="exhibition/settings" element={<RequireExhibitionMembership><RequirePermission permission="settings"><ExhibitionWorkspacePage section="settings" /></RequirePermission></RequireExhibitionMembership>} />
 
-                        <Route path="events" element={<RequireAdministrator><AdminExhibitionsPage /></RequireAdministrator>} />
+                        <Route path="events" element={<RequireExhibitionMembership><RequirePermission permission="schedule"><ExhibitionWorkspacePage section="schedule" /></RequirePermission></RequireExhibitionMembership>} />
                         <Route path="blocks" element={<RequireExhibitionMembership><RequirePermission permission="map"><AdminBlocksPage /></RequirePermission></RequireExhibitionMembership>} />
                         <Route path="stores" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminStoresPage /></RequirePermission></RequireExhibitionMembership>} />
                         <Route path="facilities" element={<RequireExhibitionMembership><RequirePermission permission="exhibitors"><AdminFacilitiesPage /></RequirePermission></RequireExhibitionMembership>} />
@@ -122,7 +127,8 @@ function AdminApp() {
                         <Route path="analytics" element={<RequireExhibitionMembership><RequirePermission permission="analytics"><AdminAnalyticsPage /></RequirePermission></RequireExhibitionMembership>} />
                         <Route path="qr" element={<RequireExhibitionMembership><RequirePermission permission="qr"><AdminQrCenterPage /></RequirePermission></RequireExhibitionMembership>} />
 
-                        <Route path="*" element={<Navigate to="dashboard" replace />} />
+                        <Route path="" element={<AdminHomeRedirect />} />
+                        <Route path="*" element={<AdminHomeRedirect />} />
                       </Routes>
                     </AdminLayout>
                   </ExhibitionProvider>

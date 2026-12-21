@@ -5,6 +5,7 @@ import { type Store, type NavigationNode, type NavigationEdge } from '../lib/sup
 import { extractBlocksFromNodes, matchStoreToBlock, type BlockEntity } from '../utils/blocks';
 import { isFacilityStore } from '../utils/facilities';
 import { calculateShortestRotation, calculateReturnToNorthRotation, shouldUpdateHeading } from '../utils/headingUp';
+import { MapControlsOverlay } from './MapControlsOverlay';
 
 // ── Satellite / Street tile sources ──────────────────────────────────────────
 const TILE_SOURCES = {
@@ -131,6 +132,7 @@ export function MapView({
   const prevCenterRef = useRef<{ lat: number; lng: number }>({ lat: latitude, lng: longitude });
   // Satellite / street toggle state — driven by the `theme` prop from parent (default: satellite)
   const [tileMode, setTileMode] = useState<TileMode>(theme === 'satellite' ? 'satellite' : 'street');
+  const [isFullScreen, setIsFullScreen] = useState(false);
   useEffect(() => {
     setTileMode(theme === 'satellite' ? 'satellite' : 'street');
   }, [theme]);
@@ -240,9 +242,6 @@ export function MapView({
       keyboard: true,
       bounceAtZoomLimits: false,
     });
-
-    // Reposition zoom controls at bottom-right so top header bar doesn't block them
-    L.control.zoom({ position: 'bottomright' }).addTo(newMap);
 
     // Track user gesture interactions to avoid snapping map during active pan/zoom
     const handleTouchOrDragStart = () => {
@@ -791,32 +790,53 @@ export function MapView({
         />
       </div>
       {map && (
-        <div
-          className="map-zoom-badge"
-          style={{
-            position: 'absolute',
-            bottom: '14px',
-            right: '16px',
-            background: 'var(--color-surface)',
-            backdropFilter: 'blur(4px)',
-            border: '1px solid var(--color-border)',
-            padding: '3px 8px',
-            borderRadius: '6px',
-            fontSize: '0.7rem',
-            fontWeight: 700,
-            color: 'var(--color-text)',
-            zIndex: 1000,
-            pointerEvents: 'none',
-            letterSpacing: '0.04em',
-            boxShadow: '0 2px 8px rgba(17,17,17,0.12)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px'
-          }}
-        >
-          <span style={{ color: 'var(--color-accent)' }}>ZOOM:</span>
-          <span>{currentZoom.toFixed(1)}x</span>
-        </div>
+        <>
+          <div
+            className="map-zoom-badge"
+            style={{
+              position: 'absolute',
+              bottom: '14px',
+              left: '16px',
+              background: 'var(--color-surface)',
+              backdropFilter: 'blur(4px)',
+              border: '1px solid var(--color-border)',
+              padding: '3px 8px',
+              borderRadius: '6px',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              color: 'var(--color-text)',
+              zIndex: 1000,
+              pointerEvents: 'none',
+              letterSpacing: '0.04em',
+              boxShadow: '0 2px 8px rgba(17,17,17,0.12)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px'
+            }}
+          >
+            <span style={{ color: 'var(--color-accent)' }}>ZOOM:</span>
+            <span>{currentZoom.toFixed(1)}x</span>
+          </div>
+          <MapControlsOverlay
+            tileMode={tileMode}
+            onToggleTileMode={() => setTileMode((m) => (m === 'satellite' ? 'street' : 'satellite'))}
+            onZoomIn={() => map.zoomIn()}
+            onZoomOut={() => map.zoomOut()}
+            isFullScreen={isFullScreen}
+            onToggleFullScreen={() => {
+              const el = viewportWrapperRef.current;
+              if (!el) return;
+              if (!document.fullscreenElement) {
+                el.requestFullscreen?.().then(() => setIsFullScreen(true)).catch(() => {});
+              } else {
+                document.exitFullscreen?.().then(() => setIsFullScreen(false)).catch(() => {});
+              }
+            }}
+            bottom={14}
+            right={14}
+            zIndex={1000}
+          />
+        </>
       )}
     </div>
   );

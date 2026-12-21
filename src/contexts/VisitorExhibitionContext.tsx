@@ -24,6 +24,7 @@ import {
 import { getExhibitionPublicPath } from '../utils/exhibitionSlug';
 import { isExhibitionPubliclyVisible } from '../utils/exhibitionPermissions';
 import { recordClientVisit } from '../services/visitorStatsService';
+import { useTrackVisitorPresence } from '../services/presenceService';
 
 interface VisitorExhibitionContextValue {
   exhibition: Exhibition | null;
@@ -60,6 +61,8 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
   const [edges, setEdges] = useState<NavigationEdge[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useTrackVisitorPresence(exhibition?.id ?? null);
 
   const load = useCallback(async () => {
     if (!routeKey) {

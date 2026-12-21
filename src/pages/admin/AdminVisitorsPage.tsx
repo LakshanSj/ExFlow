@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Search, MapPin, Edit2, Trash2, Check, RefreshCw } from 'lucide-react';
 import { supabase, type Profile, type VisitorLocation } from '../../lib/supabase';
 import { AdminTable } from '../../components/admin/AdminTable';
@@ -14,7 +14,7 @@ interface EnhancedVisitorProfile extends Profile {
 
 export function AdminVisitorsPage() {
   const { user } = useAuth();
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId } = useExhibition();
   const [visitors, setVisitors] = useState<EnhancedVisitorProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -27,6 +27,51 @@ export function AdminVisitorsPage() {
   const [currentVisitor, setCurrentVisitor] = useState<Partial<EnhancedVisitorProfile> | null>(null);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const fetchVisitorsAndLocations = useCallback(async () => {
+    if (!selectedExhibitionId) {
+      setVisitors([]);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [profilesRes, locationsRes] = await Promise.all([
+        supabase.from('profiles').select('*').eq('role', 'visitor').order('created_at', { ascending: false }),
+        supabase
+          .from('visitor_locations')
+          .select('*')
+          .eq('exhibition_id', selectedExhibitionId)
+          .order('updated_at', { ascending: false }),
+      ]);
+
+      if (profilesRes.error) throw profilesRes.error;
+
+      const profileList = profilesRes.data || [];
+      const locationList = locationsRes.data || [];
+      const exhibitionUserIds = new Set(
+        locationList.map((l) => l.user_id).filter((id): id is string => Boolean(id))
+      );
+
+      // Link locations to profiles belonging to the selected exhibition
+      const enhanced: EnhancedVisitorProfile[] = profileList
+        .filter((p) => exhibitionUserIds.has(p.id))
+        .map((p) => {
+          const loc = locationList.find((l) => l.user_id === p.id);
+          return {
+            ...p,
+            location: loc || null,
+          };
+        });
+
+      setVisitors(enhanced);
+      setLastUpdatedAt(Date.now());
+    } catch (err) {
+      console.error('Error fetching visitors:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedExhibitionId]);
 
   useEffect(() => {
     fetchVisitorsAndLocations();
@@ -59,41 +104,7 @@ export function AdminVisitorsPage() {
       supabase.removeChannel(channel);
       clearInterval(poll);
     };
-  }, [selectedExhibitionId]);
-
-  async function fetchVisitorsAndLocations() {
-    try {
-      const locQuery = schemaReady && selectedExhibitionId
-        ? supabase.from('visitor_locations').select('*').eq('exhibition_id', selectedExhibitionId).order('updated_at', { ascending: false })
-        : supabase.from('visitor_locations').select('*').order('updated_at', { ascending: false });
-
-      const [profilesRes, locationsRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('role', 'visitor').order('created_at', { ascending: false }),
-        locQuery,
-      ]);
-
-      if (profilesRes.error) throw profilesRes.error;
-
-      const profileList = profilesRes.data || [];
-      const locationList = locationsRes.data || [];
-
-      // Link locations to profiles
-      const enhanced: EnhancedVisitorProfile[] = profileList.map((p) => {
-        const loc = locationList.find((l) => l.user_id === p.id);
-        return {
-          ...p,
-          location: loc || null,
-        };
-      });
-
-      setVisitors(enhanced);
-      setLastUpdatedAt(Date.now());
-    } catch (err) {
-      console.error('Error fetching visitors:', err);
-    } finally {
-      setLoading(false);
-    }
-  }
+  }, [fetchVisitorsAndLocations]);
 
   const handleOpenEdit = (visitor: EnhancedVisitorProfile) => {
     setCurrentVisitor(visitor);

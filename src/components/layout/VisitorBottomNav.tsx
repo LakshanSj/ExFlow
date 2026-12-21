@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Compass, CalendarDays, Map, Heart, User } from 'lucide-react';
+import { Compass, CalendarDays, Map, Heart, User, Shield } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useHasAdminAccess } from '../../hooks/useHasAdminAccess';
 
 const FAVORITES_STORAGE_KEY = 'exhibition_selected_stalls_v1';
 
@@ -19,6 +20,7 @@ function readSavedCount(): number {
 export function VisitorBottomNav() {
   const { pathname } = useLocation();
   const { user } = useAuth();
+  const hasAdminAccess = useHasAdminAccess();
   const [savedCount, setSavedCount] = useState<number>(() => readSavedCount());
 
   useEffect(() => {
@@ -57,21 +59,29 @@ export function VisitorBottomNav() {
       active: pathname.startsWith('/stores'),
       badge: savedCount > 0 ? savedCount : undefined,
     },
-    user
+    !user
       ? {
-          label: 'Profile',
-          to: '/profile',
-          icon: User,
-          active: pathname === '/profile',
-          external: false,
-        }
-      : {
           label: 'Sign In',
           to: '/admin/login',
           icon: User,
           active: false,
           external: true,
-        },
+        }
+      : hasAdminAccess
+        ? {
+            label: 'Admin',
+            to: '/admin/',
+            icon: Shield,
+            active: false,
+            external: true,
+          }
+        : {
+            label: 'Profile',
+            to: '/profile',
+            icon: User,
+            active: pathname === '/profile',
+            external: false,
+          },
   ];
 
   return (

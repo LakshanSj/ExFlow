@@ -13,14 +13,15 @@ import {
   CheckCircle2,
   Clock,
   Archive,
-  Building2,
   Store,
   Compass,
+  Trash2,
 } from 'lucide-react';
 import { supabase, type ExhibitionStatus } from '../../lib/supabase';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { StatCard } from '../../components/admin/StatCard';
+import { ConfirmDialog } from '../../components/admin/ConfirmDialog';
 import {
   EXHIBITION_STATUS_META,
   getEffectiveExhibitionStatus,
@@ -32,15 +33,6 @@ import { getExhibitionPublicPath } from '../../utils/exhibitionSlug';
 type StatusFilter = 'default' | 'all' | ExhibitionStatus;
 type SortOption = 'newest' | 'start_date' | 'visitors' | 'title';
 
-interface RecentActivityRow {
-  id: string;
-  exhibition_id: string | null;
-  exhibitionTitle: string;
-  event_type: string;
-  target_name: string;
-  created_at: string;
-}
-
 export function OrganizerDashboardPage() {
   const navigate = useNavigate();
   const {
@@ -50,8 +42,28 @@ export function OrganizerDashboardPage() {
     loading: contextLoading,
     schemaReady,
     selectExhibition,
-    isOrgAdmin,
+    isAdministrator,
+    refreshExhibitions,
   } = useExhibition();
+
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteExhibition = async () => {
+    if (!deleteTarget || !isAdministrator) return;
+    setDeleting(true);
+    try {
+      const { error } = await supabase.from('exhibitions').delete().eq('id', deleteTarget.id);
+      if (error) throw error;
+      setDeleteTarget(null);
+      await refreshExhibitions();
+    } catch (err) {
+      console.error('Failed to delete exhibition:', err);
+      alert('Failed to delete exhibition.');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('default');
@@ -60,7 +72,6 @@ export function OrganizerDashboardPage() {
   const [visitorCountsByEx, setVisitorCountsByEx] = useState<Record<string, number>>({});
   const [storeCountsByEx, setStoreCountsByEx] = useState<Record<string, number>>({});
   const [totalUniqueVisitors, setTotalUniqueVisitors] = useState<number>(0);
-  const [recentActivity, setRecentActivity] = useState<RecentActivityRow[]>([]);
   const [statsLoading, setStatsLoading] = useState(true);
 
   useEffect(() => {
@@ -71,7 +82,6 @@ export function OrganizerDashboardPage() {
         setVisitorCountsByEx({});
         setStoreCountsByEx({});
         setTotalUniqueVisitors(0);
-        setRecentActivity([]);
         setStatsLoading(false);
         return;
       }
@@ -122,7 +132,6 @@ export function OrganizerDashboardPage() {
           }
         }
 
-        const activityRows: RecentActivityRow[] = [];
         const evRows = (analyticsRes.data || []) as Array<{ id: string; exhibition_id?: string | null; event_type: string; target_name: string; user_id: string | null; created_at: string }>;
         for (const ev of evRows) {
           if (ev.exhibition_id && exTitleMap.has(ev.exhibition_id)) {
@@ -130,18 +139,6 @@ export function OrganizerDashboardPage() {
             if (!vSets[ev.exhibition_id]) vSets[ev.exhibition_id] = new Set();
             vSets[ev.exhibition_id].add(vKey);
             globalVisitors.add(vKey);
-          }
-          if (activityRows.length < 8) {
-            activityRows.push({
-              id: ev.id,
-              exhibition_id: ev.exhibition_id ?? null,
-              exhibitionTitle: ev.exhibition_id
-                ? exTitleMap.get(ev.exhibition_id) || 'Exhibition'
-                : 'Platform',
-              event_type: ev.event_type,
-              target_name: ev.target_name,
-              created_at: ev.created_at,
-            });
           }
         }
 
@@ -151,7 +148,6 @@ export function OrganizerDashboardPage() {
         }
         setVisitorCountsByEx(vCounts);
         setTotalUniqueVisitors(Math.max(globalVisitors.size, profilesRes.count || 0));
-        setRecentActivity(activityRows);
       } catch (err) {
         console.error('Error loading organizer dashboard metrics:', err);
       } finally {
@@ -264,15 +260,9 @@ export function OrganizerDashboardPage() {
         subtitle="Create, publish, and monitor all exhibitions managed by your organization from one workspace."
         actions={
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            {isOrgAdmin && (
-              <Link to="/venues" className="btn btn-ghost btn-sm" style={{ textDecoration: 'none' }}>
-                <Building2 size={15} />
-                Venues ({venues.length})
-              </Link>
-            )}
             <Link to="/create" className="btn btn-primary btn-sm" style={{ textDecoration: 'none' }}>
               <Plus size={15} />
-              Create Exhibition
+              Create Exhibition &amp; Venue
             </Link>
           </div>
         }
@@ -409,25 +399,7 @@ export function OrganizerDashboardPage() {
         </div>
       </section>
 
-      {/* Main Content Grid: Exhibition Cards + Recent Activity */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) 320px',
-          gap: '1.5rem',
-          alignItems: 'start',
-        }}
-        className="organizer-hub-grid"
-      >
-        <style>{`
-          @media (max-width: 1120px) {
-            .organizer-hub-grid {
-              grid-template-columns: 1fr !important;
-            }
-          }
-        `}</style>
-
-        {/* Exhibitions Card Grid */}
+      {/* Exhibitions Card Grid */}
         <section aria-label="Exhibitions">
           {loading ? (
             <div
@@ -701,6 +673,18 @@ export function OrganizerDashboardPage() {
                           <Archive size={14} />
                         </span>
                       )}
+
+                      {isAdministrator && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget({ id: ex.id, title: ex.title })}
+                          className="btn btn-danger btn-sm btn-icon"
+                          title={`Delete ${ex.title}`}
+                          aria-label={`Delete ${ex.title}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -709,52 +693,15 @@ export function OrganizerDashboardPage() {
           )}
         </section>
 
-        {/* Right Column: Recent Exhibition Activity */}
-        <aside className="admin-card" style={{ padding: '1.25rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#111111' }}>
-              Recent Exhibition Activity
-            </h2>
-            <Activity size={16} color="#E9411B" />
-          </div>
-
-          {recentActivity.length === 0 ? (
-            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--admin-text-muted)' }}>
-              Visitor views, route lookups, and live activity across your exhibitions will appear here.
-            </p>
-          ) : (
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              {recentActivity.map((item) => (
-                <li
-                  key={item.id}
-                  style={{
-                    paddingBottom: '0.75rem',
-                    borderBottom: '1px solid #EAE7E0',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.2rem',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#E9411B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      {item.exhibitionTitle}
-                    </span>
-                    <span style={{ fontSize: '0.7rem', color: 'var(--admin-text-muted)' }}>
-                      {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#111111' }}>
-                    {item.target_name}
-                  </div>
-                  <div style={{ fontSize: '0.74rem', color: 'var(--admin-text-muted)' }}>
-                    {item.event_type.replace(/_/g, ' ')}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
-      </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete Exhibition?"
+        message={`Are you sure you want to permanently delete "${deleteTarget?.title || 'this exhibition'}"? This will remove its exhibition data and cannot be undone.`}
+        confirmLabel="Delete Exhibition"
+        loading={deleting}
+        onConfirm={handleDeleteExhibition}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </main>
   );
 }

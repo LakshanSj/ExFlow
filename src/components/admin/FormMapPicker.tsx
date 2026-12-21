@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Maximize2, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { MapControlsOverlay } from '../MapControlsOverlay';
 
 // Fix Leaflet default icon paths inside Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -38,6 +39,12 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const initialCoordsRef = useRef({
+    lat: latitude && latitude !== 0 ? latitude : 6.535472,
+    lng: longitude && longitude !== 0 ? longitude : 80.401000,
+  });
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [tileMode, setTileMode] = useState<'satellite' | 'street'>(defaultTileMode);
 
@@ -45,14 +52,12 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Use current lat/lng or default to venue center if coordinates are missing/0
-    const startLat = latitude && latitude !== 0 ? latitude : 6.535472;
-    const startLng = longitude && longitude !== 0 ? longitude : 80.401000;
+    const { lat: startLat, lng: startLng } = initialCoordsRef.current;
 
     const map = L.map(containerRef.current, {
       center: [startLat, startLng],
       zoom: 18,
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
     });
 
@@ -66,7 +71,7 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
       const position = marker.getLatLng();
       const roundedLat = Math.round(position.lat * 1000000) / 1000000;
       const roundedLng = Math.round(position.lng * 1000000) / 1000000;
-      onChange(roundedLat, roundedLng);
+      onChangeRef.current(roundedLat, roundedLng);
     });
 
     // Trigger update on map click
@@ -74,7 +79,7 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
       const roundedLat = Math.round(e.latlng.lat * 1000000) / 1000000;
       const roundedLng = Math.round(e.latlng.lng * 1000000) / 1000000;
       marker.setLatLng([roundedLat, roundedLng]);
-      onChange(roundedLat, roundedLng);
+      onChangeRef.current(roundedLat, roundedLng);
     });
 
     return () => {
@@ -135,7 +140,8 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
       }
     : {
         width: '100%',
-        height: '100%',
+        height: '260px',
+        minHeight: '260px',
         position: 'relative',
       };
 
@@ -173,36 +179,20 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
         📍 Click map or drag pin to choose coordinates
       </div>
 
-      {/* Tile Mode Toggle: Satellite (default) vs Street */}
-      <button
-        type="button"
-        onClick={() => setTileMode(tileMode === 'satellite' ? 'street' : 'satellite')}
-        className="glass"
-        style={{
-          position: 'absolute',
-          top: isFullScreen ? '20px' : '10px',
-          right: isFullScreen ? '160px' : '50px',
-          zIndex: 100000,
-          background: 'rgba(11, 15, 26, 0.85)',
-          border: '1px solid var(--color-border)',
-          borderRadius: '6px',
-          padding: '0.3rem 0.6rem',
-          fontSize: '0.72rem',
-          fontWeight: 700,
-          color: '#fff',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.3rem',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
-        }}
-        title="Toggle between Satellite and Street map"
-      >
-        <span>{tileMode === 'satellite' ? '🛰️ Satellite' : '🗺️ Street'}</span>
-      </button>
+      {/* Bottom-Right Vertical Stack of 4 White Map Controls */}
+      <MapControlsOverlay
+        tileMode={tileMode}
+        onToggleTileMode={() => setTileMode(tileMode === 'satellite' ? 'street' : 'satellite')}
+        onZoomIn={() => mapRef.current?.zoomIn()}
+        onZoomOut={() => mapRef.current?.zoomOut()}
+        isFullScreen={isFullScreen}
+        onToggleFullScreen={() => setIsFullScreen((v) => !v)}
+        bottom={isFullScreen ? 20 : 12}
+        right={isFullScreen ? 20 : 12}
+        zIndex={100000}
+      />
 
-      {/* Fullscreen Expand/Collapse Floating Controls */}
-      {isFullScreen ? (
+      {isFullScreen && (
         <button
           type="button"
           onClick={() => setIsFullScreen(false)}
@@ -219,31 +209,6 @@ export function FormMapPicker({ latitude, longitude, onChange, defaultTileMode =
         >
           <Check size={16} />
           Done Picking
-        </button>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setIsFullScreen(true)}
-          className="btn btn-ghost btn-sm btn-icon"
-          style={{
-            position: 'absolute',
-            top: '10px',
-            right: '10px',
-            zIndex: 1000,
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
-            width: '32px',
-            height: '32px',
-            borderRadius: '6px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: 'var(--color-text)',
-          }}
-          title="Open Full Screen Map"
-        >
-          <Maximize2 size={15} />
         </button>
       )}
     </div>

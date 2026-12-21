@@ -16,13 +16,20 @@ function getPresenceSessionKey(): string {
 }
 
 /**
- * Global presence hook to track that this client is currently active on the website.
- * Mounted at root App level so every visitor is counted in real-time.
+ * Presence hook to track that this client is currently active on the website
+ * or within a specific exhibition.
  */
-export function useTrackVisitorPresence() {
+export function useTrackVisitorPresence(exhibitionId?: string | null) {
   useEffect(() => {
+    // When exhibitionId is explicitly null (e.g., exhibition still loading), wait until we have an ID.
+    if (exhibitionId === null) return;
+
     const sessionKey = getPresenceSessionKey();
-    const channel = supabase.channel('website-online-presence', {
+    const channelName = exhibitionId
+      ? `exhibition-online-presence:${exhibitionId}`
+      : 'website-online-presence';
+
+    const channel = supabase.channel(channelName, {
       config: {
         presence: {
           key: sessionKey,
@@ -36,6 +43,8 @@ export function useTrackVisitorPresence() {
           await channel.track({
             online_at: new Date().toISOString(),
             user_agent: navigator.userAgent.substring(0, 50),
+            role: 'visitor',
+            ...(exhibitionId ? { exhibition_id: exhibitionId } : {}),
           });
         } catch {
           // ignore tracking error
@@ -47,20 +56,31 @@ export function useTrackVisitorPresence() {
       channel.untrack().catch(() => {});
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [exhibitionId]);
 }
 
 /**
- * Hook for Admin Dashboard to watch REAL-TIME connected visitors on the website.
- * Returns the exact count of currently connected browser sessions.
+ * Hook for Admin Dashboard to watch REAL-TIME connected visitors.
+ * When exhibitionId is provided, watches only that exhibition's presence channel
+ * and excludes admin_dashboard sessions so counts start at 0 with no cross-exhibition overlap.
  */
-export function useRealtimeOnlineCount() {
-  const [realtimeCount, setRealtimeCount] = useState<number>(1);
+export function useRealtimeOnlineCount(exhibitionId?: string | null) {
+  const [realtimeCount, setRealtimeCount] = useState<number>(0);
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
+    if (exhibitionId === null) {
+      setRealtimeCount(0);
+      setIsConnected(false);
+      return;
+    }
+
     const sessionKey = getPresenceSessionKey();
-    const channel = supabase.channel('website-online-presence', {
+    const channelName = exhibitionId
+      ? `exhibition-online-presence:${exhibitionId}`
+      : 'website-online-presence';
+
+    const channel = supabase.channel(channelName, {
       config: {
         presence: {
           key: sessionKey,
@@ -69,10 +89,12 @@ export function useRealtimeOnlineCount() {
     });
 
     const updateCountFromPresence = () => {
-      const state = channel.presenceState();
-      // Count unique presence keys (each client tab/device)
-      const uniqueSessions = Object.keys(state);
-      setRealtimeCount(Math.max(1, uniqueSessions.length));
+      const state = channel.presenceState<Record<string, unknown>>();
+      const visitorSessions = Object.values(state).filter((metas) => {
+        if (!Array.isArray(metas)) return true;
+        return metas.some((meta) => (meta as { role?: string })?.role !== 'admin_dashboard');
+      });
+      setRealtimeCount(visitorSessions.length);
     };
 
     channel
@@ -82,14 +104,6 @@ export function useRealtimeOnlineCount() {
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
           setIsConnected(true);
-          try {
-            await channel.track({
-              online_at: new Date().toISOString(),
-              role: 'admin_dashboard',
-            });
-          } catch {
-            // ignore
-          }
           updateCountFromPresence();
         } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
           setIsConnected(false);
@@ -97,10 +111,9 @@ export function useRealtimeOnlineCount() {
       });
 
     return () => {
-      channel.untrack().catch(() => {});
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [exhibitionId]);
 
   return { realtimeCount, isConnected };
 }

@@ -12,6 +12,8 @@ import {
   Upload,
 } from 'lucide-react';
 import { supabase, type Store, type NavigationNode } from '../../lib/supabase';
+import { useExhibition } from '../../contexts/ExhibitionContext';
+import { scopeNodesForExhibition } from '../../services/visitorExhibitionService';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { FormMapPicker } from '../../components/admin/FormMapPicker';
 import { KmlImportModal } from '../../components/admin/KmlImportModal';
@@ -196,6 +198,7 @@ export function isFacilityStore(store: Store): boolean {
 }
 
 export function AdminFacilitiesPage() {
+  const { selectedExhibitionId, selectedExhibition } = useExhibition();
   const [facilities, setFacilities] = useState<Store[]>([]);
   const [nodes, setNodes] = useState<NavigationNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -277,9 +280,16 @@ export function AdminFacilitiesPage() {
 
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function loadAllData() {
+    if (!selectedExhibitionId || !selectedExhibition) {
+      setFacilities([]);
+      setNodes([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       const [storesRes, nodesRes] = await Promise.all([
@@ -289,6 +299,7 @@ export function AdminFacilitiesPage() {
             *,
             categories:category_id (id, name, color)
           `)
+          .eq('exhibition_id', selectedExhibitionId)
           .order('created_at', { ascending: false }),
         supabase.from('navigation_nodes').select('*').order('label'),
       ]);
@@ -297,10 +308,17 @@ export function AdminFacilitiesPage() {
       if (nodesRes.error) throw nodesRes.error;
 
       const allStores = (storesRes.data || []) as Store[];
+      const storeIds = new Set(allStores.map((s) => s.id));
+      const { nodes: scopedNodes } = scopeNodesForExhibition(
+        (nodesRes.data || []) as NavigationNode[],
+        [],
+        selectedExhibition,
+        storeIds
+      );
       // Keep stores identified as facilities
       const filteredFacilities = allStores.filter(isFacilityStore);
       setFacilities(filteredFacilities);
-      setNodes((nodesRes.data || []) as NavigationNode[]);
+      setNodes(scopedNodes);
     } catch (err) {
       console.error('Error loading facilities data:', err);
     } finally {
@@ -403,6 +421,7 @@ export function AdminFacilitiesPage() {
         const { data: existingCat } = await supabase
           .from('categories')
           .select('id')
+          .eq('exhibition_id', selectedExhibitionId)
           .ilike('name', activePreset.categoryName)
           .limit(1);
 
@@ -416,6 +435,7 @@ export function AdminFacilitiesPage() {
               name: activePreset.categoryName,
               color: activePreset.categoryColor,
               icon: 'MapPin',
+              exhibition_id: selectedExhibitionId || null,
             })
             .select('id')
             .single();
@@ -430,6 +450,7 @@ export function AdminFacilitiesPage() {
         latitude: currentFacility.latitude,
         longitude: currentFacility.longitude,
         category_id: categoryId || null,
+        exhibition_id: currentFacility.exhibition_id ?? selectedExhibitionId ?? null,
         is_active: true,
       };
 
@@ -474,6 +495,8 @@ export function AdminFacilitiesPage() {
             floor: currentFacility.floor || '1',
             type: 'poi',
             store_id: savedStoreId,
+            exhibition_id: selectedExhibitionId || null,
+            venue_id: selectedExhibition?.venue_id ?? null,
           })
           .select('id')
           .single();

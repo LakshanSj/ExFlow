@@ -295,8 +295,16 @@ export function ExhibitionHomePage() {
               return (
                 <article
                   key={ev.id}
-                  className="bg-white border border-[#D6D3CB] rounded-[10px] p-4 flex flex-col gap-2"
+                  className="bg-white border border-[#D6D3CB] rounded-[10px] overflow-hidden flex flex-col"
                 >
+                  {parsed.imageUrl && (
+                    <img
+                      src={parsed.imageUrl}
+                      alt={ev.title}
+                      className="w-full h-36 object-cover border-b border-[#D6D3CB]"
+                    />
+                  )}
+                  <div className="p-4 flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#E9411B]">
                       {new Date(ev.start_time).toLocaleString([], {
@@ -316,6 +324,7 @@ export function ExhibitionHomePage() {
                   {parsed.description && (
                     <p className="text-[12.5px] text-[#57534E] m-0 line-clamp-2">{parsed.description}</p>
                   )}
+                  </div>
                 </article>
               );
             })}

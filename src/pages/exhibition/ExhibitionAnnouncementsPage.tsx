@@ -6,11 +6,12 @@ import { EmptyState } from '../../components/ui';
 
 export function ExhibitionAnnouncementsPage() {
   const { exhibition, announcements, refreshExhibition } = useVisitorExhibition();
+  const exhibitionId = exhibition?.id;
 
   useEffect(() => {
-    if (!exhibition) return;
+    if (!exhibitionId) return;
     const channel = supabase
-      .channel(`exhibition-announcements-${exhibition.id}`)
+      .channel(`exhibition-announcements-${exhibitionId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'announcements' },
@@ -23,7 +24,7 @@ export function ExhibitionAnnouncementsPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [exhibition?.id, refreshExhibition]);
+  }, [exhibitionId, refreshExhibition]);
 
   if (!exhibition) return null;
 

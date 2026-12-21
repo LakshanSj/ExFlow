@@ -104,8 +104,16 @@ export function ExhibitionEventsPage() {
             return (
               <article
                 key={ev.id}
-                className="bg-white border border-[#D6D3CB] rounded-[10px] p-5 flex flex-col gap-3 hover:border-[#111111] transition-colors"
+                className="bg-white border border-[#D6D3CB] rounded-[10px] overflow-hidden flex flex-col hover:border-[#111111] transition-colors"
               >
+                {parsed.imageUrl && (
+                  <img
+                    src={parsed.imageUrl}
+                    alt={ev.title}
+                    className="w-full h-40 object-cover border-b border-[#D6D3CB]"
+                  />
+                )}
+                <div className="p-5 flex flex-col gap-3 flex-1">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#E9411B]">
                     <Clock size={13} />
@@ -160,6 +168,7 @@ export function ExhibitionEventsPage() {
                     </Link>
                   </div>
                 )}
+                </div>
               </article>
             );
           })}

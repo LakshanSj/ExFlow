@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Plus, Edit2, Trash2, Check, Tag } from 'lucide-react';
 import { supabase, type Category } from '../../lib/supabase';
 import { AdminModal } from '../../components/admin/AdminModal';
@@ -6,7 +6,7 @@ import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 
 export function AdminCategoriesPage() {
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId } = useExhibition();
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -17,18 +17,20 @@ export function AdminCategoriesPage() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    fetchCategories();
-  }, [selectedExhibitionId, schemaReady]);
+  const fetchCategories = useCallback(async () => {
+    if (!selectedExhibitionId) {
+      setCategories([]);
+      setLoading(false);
+      return;
+    }
 
-  async function fetchCategories() {
     try {
       setLoading(true);
-      let query = supabase.from('categories').select('*');
-      if (schemaReady && selectedExhibitionId) {
-        query = query.or(`exhibition_id.eq.${selectedExhibitionId},exhibition_id.is.null`);
-      }
-      const { data, error } = await query.order('name');
+      const { data, error } = await supabase
+        .from('categories')
+        .select('*')
+        .eq('exhibition_id', selectedExhibitionId)
+        .order('name');
       if (error) throw error;
       setCategories(data || []);
     } catch (err) {
@@ -36,7 +38,11 @@ export function AdminCategoriesPage() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [selectedExhibitionId]);
+
+  useEffect(() => {
+    fetchCategories();
+  }, [fetchCategories]);
 
   const handleOpenAdd = () => {
     setCurrentCategory({
@@ -75,10 +81,8 @@ export function AdminCategoriesPage() {
         name: currentCategory.name,
         icon: currentCategory.icon || null,
         color: currentCategory.color || null,
+        exhibition_id: currentCategory.exhibition_id ?? selectedExhibitionId ?? null,
       };
-      if (schemaReady) {
-        payload.exhibition_id = currentCategory.exhibition_id ?? selectedExhibitionId ?? null;
-      }
 
       if (currentCategory.id) {
         // Update

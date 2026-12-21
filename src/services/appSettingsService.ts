@@ -100,16 +100,35 @@ export const DEFAULT_LIVE_COUNTER: LiveCounterConfig = {
 
 // ─── Emergency Contacts ──────────────────────────────────────────────────────
 
-export async function fetchEmergencyContacts(): Promise<EmergencyContact[]> {
+function getEmergencyStorageKey(exhibitionId?: string | null): string {
+  return exhibitionId ? `${STORAGE_KEY_EMERGENCY}_${exhibitionId}` : STORAGE_KEY_EMERGENCY;
+}
+
+function getVideoLivesStorageKey(exhibitionId?: string | null): string {
+  return exhibitionId ? `${STORAGE_KEY_VIDEOLIVES}_${exhibitionId}` : STORAGE_KEY_VIDEOLIVES;
+}
+
+function getEmergencySettingsKey(exhibitionId?: string | null): string {
+  return exhibitionId ? `emergency_contacts:${exhibitionId}` : 'emergency_contacts';
+}
+
+function getVideoLivesSettingsKey(exhibitionId?: string | null): string {
+  return exhibitionId ? `video_lives:${exhibitionId}` : 'video_lives';
+}
+
+export async function fetchEmergencyContacts(exhibitionId?: string | null): Promise<EmergencyContact[]> {
+  const settingsKey = getEmergencySettingsKey(exhibitionId);
+  const storageKey = getEmergencyStorageKey(exhibitionId);
+
   try {
     const { data, error } = await supabase
       .from('app_settings')
       .select('value')
-      .eq('key', 'emergency_contacts')
+      .eq('key', settingsKey)
       .maybeSingle();
 
     if (!error && Array.isArray(data?.value)) {
-      localStorage.setItem(STORAGE_KEY_EMERGENCY, JSON.stringify(data.value));
+      localStorage.setItem(storageKey, JSON.stringify(data.value));
       return data.value as EmergencyContact[];
     }
   } catch (err) {
@@ -117,7 +136,7 @@ export async function fetchEmergencyContacts(): Promise<EmergencyContact[]> {
   }
 
   try {
-    const cached = localStorage.getItem(STORAGE_KEY_EMERGENCY);
+    const cached = localStorage.getItem(storageKey);
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -129,27 +148,39 @@ export async function fetchEmergencyContacts(): Promise<EmergencyContact[]> {
   return DEFAULT_EMERGENCY_CONTACTS;
 }
 
-export async function saveEmergencyContacts(contacts: EmergencyContact[]): Promise<boolean> {
+export async function saveEmergencyContacts(
+  contacts: EmergencyContact[],
+  exhibitionId?: string | null
+): Promise<boolean> {
+  const settingsKey = getEmergencySettingsKey(exhibitionId);
+  const storageKey = getEmergencyStorageKey(exhibitionId);
+
   try {
-    localStorage.setItem(STORAGE_KEY_EMERGENCY, JSON.stringify(contacts));
-    window.dispatchEvent(new CustomEvent('emergency-contacts-updated', { detail: contacts }));
+    localStorage.setItem(storageKey, JSON.stringify(contacts));
+    window.dispatchEvent(
+      new CustomEvent('emergency-contacts-updated', {
+        detail: { exhibitionId: exhibitionId ?? null, contacts },
+      })
+    );
   } catch {
     // ignore
   }
 
-  // Update existing row in app_settings table
   try {
     const { error } = await supabase
       .from('app_settings')
-      .update({
-        value: contacts,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('key', 'emergency_contacts');
+      .upsert(
+        {
+          key: settingsKey,
+          value: contacts,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      );
 
     if (!error) return true;
   } catch (err) {
-    console.warn('saveEmergencyContacts update error:', err);
+    console.warn('saveEmergencyContacts upsert error:', err);
   }
 
   return true;
@@ -157,16 +188,19 @@ export async function saveEmergencyContacts(contacts: EmergencyContact[]): Promi
 
 // ─── Video Lives ─────────────────────────────────────────────────────────────
 
-export async function fetchVideoLivesConfig(): Promise<VideoLivesConfig> {
+export async function fetchVideoLivesConfig(exhibitionId?: string | null): Promise<VideoLivesConfig> {
+  const settingsKey = getVideoLivesSettingsKey(exhibitionId);
+  const storageKey = getVideoLivesStorageKey(exhibitionId);
+
   try {
     const { data, error } = await supabase
       .from('app_settings')
       .select('value')
-      .eq('key', 'video_lives')
+      .eq('key', settingsKey)
       .maybeSingle();
 
     if (!error && data?.value && typeof data.value === 'object') {
-      localStorage.setItem(STORAGE_KEY_VIDEOLIVES, JSON.stringify(data.value));
+      localStorage.setItem(storageKey, JSON.stringify(data.value));
       return { ...DEFAULT_VIDEO_LIVES, ...(data.value as VideoLivesConfig) };
     }
   } catch (err) {
@@ -174,7 +208,7 @@ export async function fetchVideoLivesConfig(): Promise<VideoLivesConfig> {
   }
 
   try {
-    const cached = localStorage.getItem(STORAGE_KEY_VIDEOLIVES);
+    const cached = localStorage.getItem(storageKey);
     if (cached) {
       const parsed = JSON.parse(cached);
       if (parsed && typeof parsed === 'object') {
@@ -188,10 +222,20 @@ export async function fetchVideoLivesConfig(): Promise<VideoLivesConfig> {
   return DEFAULT_VIDEO_LIVES;
 }
 
-export async function saveVideoLivesConfig(config: VideoLivesConfig): Promise<boolean> {
+export async function saveVideoLivesConfig(
+  config: VideoLivesConfig,
+  exhibitionId?: string | null
+): Promise<boolean> {
+  const settingsKey = getVideoLivesSettingsKey(exhibitionId);
+  const storageKey = getVideoLivesStorageKey(exhibitionId);
+
   try {
-    localStorage.setItem(STORAGE_KEY_VIDEOLIVES, JSON.stringify(config));
-    window.dispatchEvent(new CustomEvent('video-lives-updated', { detail: config }));
+    localStorage.setItem(storageKey, JSON.stringify(config));
+    window.dispatchEvent(
+      new CustomEvent('video-lives-updated', {
+        detail: { exhibitionId: exhibitionId ?? null, config },
+      })
+    );
   } catch {
     // ignore
   }
@@ -199,15 +243,18 @@ export async function saveVideoLivesConfig(config: VideoLivesConfig): Promise<bo
   try {
     const { error } = await supabase
       .from('app_settings')
-      .update({
-        value: config,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('key', 'video_lives');
+      .upsert(
+        {
+          key: settingsKey,
+          value: config,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      );
 
     if (!error) return true;
   } catch (err) {
-    console.warn('saveVideoLivesConfig update error:', err);
+    console.warn('saveVideoLivesConfig upsert error:', err);
   }
 
   return true;

@@ -84,7 +84,7 @@ export function RequireAuthentication({ children }: { children: ReactNode }) {
  */
 export function RequireAdministrator({ children }: { children: ReactNode }) {
   const { isAdministrator, loading } = useExhibition();
-  if (loading) return <GuardLoader />;
+  if (loading && !isAdministrator) return <GuardLoader />;
   if (!isAdministrator) {
     return (
       <AccessDeniedCard

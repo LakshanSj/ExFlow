@@ -19,11 +19,13 @@ import {
 interface EmergencyContactsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  exhibitionId?: string | null;
 }
 
-const getInitialContacts = (): EmergencyContact[] => {
+const getInitialContacts = (exhibitionId?: string | null): EmergencyContact[] => {
   try {
-    const cached = localStorage.getItem('exnav_emergency_contacts');
+    const key = exhibitionId ? `exnav_emergency_contacts_${exhibitionId}` : 'exnav_emergency_contacts';
+    const cached = localStorage.getItem(key);
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -36,8 +38,8 @@ const getInitialContacts = (): EmergencyContact[] => {
   return DEFAULT_EMERGENCY_CONTACTS.filter((c) => c.is_active !== false);
 };
 
-export function EmergencyContactsModal({ isOpen, onClose }: EmergencyContactsModalProps) {
-  const [contacts, setContacts] = useState<EmergencyContact[]>(getInitialContacts);
+export function EmergencyContactsModal({ isOpen, onClose, exhibitionId }: EmergencyContactsModalProps) {
+  const [contacts, setContacts] = useState<EmergencyContact[]>(() => getInitialContacts(exhibitionId));
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -47,7 +49,7 @@ export function EmergencyContactsModal({ isOpen, onClose }: EmergencyContactsMod
     let mounted = true;
 
     // Fetch fresh contacts from Supabase in the background without clearing the UI or blinking
-    fetchEmergencyContacts().then((data) => {
+    fetchEmergencyContacts(exhibitionId).then((data) => {
       if (mounted && Array.isArray(data)) {
         const activeContacts = data.filter((c) => c.is_active !== false);
         setContacts((prev) => {
@@ -67,6 +69,10 @@ export function EmergencyContactsModal({ isOpen, onClose }: EmergencyContactsMod
       const detail = (e as CustomEvent).detail;
       if (Array.isArray(detail)) {
         setContacts(detail.filter((c) => c.is_active !== false));
+      } else if (detail && typeof detail === 'object' && Array.isArray(detail.contacts)) {
+        if (!exhibitionId || detail.exhibitionId === exhibitionId) {
+          setContacts(detail.contacts.filter((c: EmergencyContact) => c.is_active !== false));
+        }
       }
     };
     window.addEventListener('emergency-contacts-updated', handleUpdated);

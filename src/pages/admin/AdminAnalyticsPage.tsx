@@ -4,6 +4,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { supabase, type VisitorLocation } from '../../lib/supabase';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
+import { MapControlsOverlay } from '../../components/MapControlsOverlay';
 import { LiveStatusBadge, type RealtimeChannelState } from '../../components/admin/LiveStatusBadge';
 import { useExhibition } from '../../contexts/ExhibitionContext';
 
@@ -35,7 +36,7 @@ interface PopularRoute {
 }
 
 export function AdminAnalyticsPage() {
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId } = useExhibition();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [channelState, setChannelState] = useState<RealtimeChannelState>('connecting');
@@ -50,6 +51,9 @@ export function AdminAnalyticsPage() {
   });
 
   const [popularStores, setPopularStores] = useState<PopularStore[]>([]);
+  const [tileMode, setTileMode] = useState<'satellite' | 'street'>('satellite');
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  const heatTileLayerRef = useRef<L.TileLayer | null>(null);
   const [popularRoutes, setPopularRoutes] = useState<PopularRoute[]>([]);
   const [visitorLocations, setVisitorLocations] = useState<VisitorLocation[]>([]);
 
@@ -85,39 +89,61 @@ export function AdminAnalyticsPage() {
   }, [selectedExhibitionId]);
 
   async function loadAnalyticsData() {
+    if (!selectedExhibitionId) {
+      setSummary({
+        totalVisitors: 0,
+        registeredCount: 0,
+        anonymousCount: 0,
+        activeNowCount: 0,
+        totalViews: 0,
+        totalRoutes: 0,
+        totalNavigations: 0,
+      } as AnalyticsSummary);
+      setPopularStores([]);
+      setPopularRoutes([]);
+      setVisitorLocations([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     try {
       setRefreshing(true);
 
-      // Fetch all three tables independently so one failure doesn't kill the rest
-      const locQuery = schemaReady && selectedExhibitionId
-        ? supabase.from('visitor_locations').select('*').eq('exhibition_id', selectedExhibitionId)
-        : supabase.from('visitor_locations').select('*');
-      const evQuery = schemaReady && selectedExhibitionId
-        ? supabase.from('analytics_events').select('id, event_type, target_name, user_id, created_at').eq('exhibition_id', selectedExhibitionId)
-        : supabase.from('analytics_events').select('id, event_type, target_name, user_id, created_at');
-
       const [profilesRes, locationsRes, eventsRes] = await Promise.all([
         supabase.from('profiles').select('id, role, is_anonymous, updated_at'),
-        locQuery,
-        evQuery,
+        supabase.from('visitor_locations').select('*').eq('exhibition_id', selectedExhibitionId),
+        supabase
+          .from('analytics_events')
+          .select('id, event_type, target_name, user_id, created_at')
+          .eq('exhibition_id', selectedExhibitionId),
       ]);
 
       if (profilesRes.error) console.error('[Analytics] profiles error:', profilesRes.error);
       if (locationsRes.error) console.error('[Analytics] locations error:', locationsRes.error);
       if (eventsRes.error) console.error('[Analytics] events error:', eventsRes.error);
 
-      // Filter profiles in JS — avoids RLS edge cases with column filters
-      const allProfiles = profilesRes.data || [];
-      const profiles = allProfiles.filter(
-        (p) => p.role !== 'admin' && p.role !== 'store_admin'
-      );
       const locations = locationsRes.data || [];
       const events = eventsRes.data || [];
 
-      // A. Visitor counts
-      const totalVisitors = profiles.length;
-      const anonymousCount = profiles.filter((p) => p.is_anonymous).length;
-      const registeredCount = totalVisitors - anonymousCount;
+      const exhibitionUserIds = new Set<string>();
+      locations.forEach((l) => {
+        if (l.user_id) exhibitionUserIds.add(l.user_id);
+      });
+      events.forEach((e) => {
+        if (e.user_id) exhibitionUserIds.add(e.user_id);
+      });
+
+      const allProfiles = profilesRes.data || [];
+      const profiles = allProfiles.filter(
+        (p) => exhibitionUserIds.has(p.id) && p.role !== 'admin' && p.role !== 'store_admin'
+      );
+
+      // A. Visitor counts scoped to this exhibition
+      const anonLocOnly = locations.filter((l) => !l.user_id).length;
+      const anonymousCount = profiles.filter((p) => p.is_anonymous).length + anonLocOnly;
+      const registeredCount = profiles.filter((p) => !p.is_anonymous).length;
+      const totalVisitors = registeredCount + anonymousCount;
 
       // B. "Active right now" — 15-min window, multiple signals
       const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
@@ -250,15 +276,16 @@ export function AdminAnalyticsPage() {
       const map = L.map(mapContainerRef.current, {
         center: [6.9271, 79.8612],
         zoom: 17,
-        zoomControl: true,
+        zoomControl: false,
         attributionControl: false,
       });
 
-      L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+      const tl = L.tileLayer('https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
         maxZoom: 21,
         maxNativeZoom: 21,
         subdomains: ['0', '1', '2', '3'],
       }).addTo(map);
+      heatTileLayerRef.current = tl;
 
       const heatGroup = L.featureGroup().addTo(map);
       heatmapLayerRef.current = heatGroup;
@@ -389,16 +416,50 @@ export function AdminAnalyticsPage() {
             <h2 style={{ fontSize: '1rem', fontWeight: 800, margin: 0 }}>Live Visitor Hotspots Map</h2>
           </div>
           <div
-            ref={mapContainerRef}
-            style={{
-              flex: 1,
-              width: '100%',
-              minHeight: '260px',
-              borderRadius: '8px',
-              border: '1px solid var(--color-border)',
-              background: '#111',
-            }}
-          />
+            style={
+              isFullScreen
+                ? { position: 'fixed', inset: 0, zIndex: 99999, background: '#111' }
+                : { position: 'relative', flex: 1, width: '100%', minHeight: '260px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--color-border)', background: '#111' }
+            }
+          >
+            <div
+              ref={mapContainerRef}
+              style={{
+                width: '100%',
+                height: '100%',
+                minHeight: '260px',
+              }}
+            />
+            <MapControlsOverlay
+              tileMode={tileMode}
+              onToggleTileMode={() => {
+                const next = tileMode === 'satellite' ? 'street' : 'satellite';
+                setTileMode(next);
+                const map = mapRef.current;
+                if (!map) return;
+                if (heatTileLayerRef.current) heatTileLayerRef.current.remove();
+                const tl = L.tileLayer(
+                  next === 'satellite'
+                    ? 'https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}'
+                    : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  next === 'satellite'
+                    ? { maxZoom: 21, maxNativeZoom: 21, subdomains: ['0', '1', '2', '3'] }
+                    : { maxZoom: 20, maxNativeZoom: 19, subdomains: ['a', 'b', 'c'] }
+                ).addTo(map);
+                tl.bringToBack();
+                heatTileLayerRef.current = tl;
+              }}
+              onZoomIn={() => mapRef.current?.zoomIn()}
+              onZoomOut={() => mapRef.current?.zoomOut()}
+              isFullScreen={isFullScreen}
+              onToggleFullScreen={() => {
+                setIsFullScreen((v) => !v);
+                setTimeout(() => mapRef.current?.invalidateSize(), 100);
+              }}
+              bottom={isFullScreen ? 20 : 12}
+              right={isFullScreen ? 20 : 12}
+            />
+          </div>
         </div>
 
         {/* Popular Booths Graph Card */}

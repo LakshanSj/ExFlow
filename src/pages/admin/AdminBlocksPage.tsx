@@ -4,6 +4,8 @@ import {
   Upload, Navigation2, QrCode, Store as StoreIcon, Layers
 } from 'lucide-react';
 import { supabase, type NavigationNode, type Store } from '../../lib/supabase';
+import { useExhibition } from '../../contexts/ExhibitionContext';
+import { scopeNodesForExhibition } from '../../services/visitorExhibitionService';
 import { AdminTable, type Column } from '../../components/admin/AdminTable';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
@@ -20,6 +22,7 @@ import {
 } from '../../utils/blocks';
 
 export function AdminBlocksPage() {
+  const { selectedExhibitionId, selectedExhibition } = useExhibition();
   const [allNodes, setAllNodes] = useState<NavigationNode[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,18 +50,34 @@ export function AdminBlocksPage() {
 
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [selectedExhibitionId]);
 
   async function loadAllData() {
+    if (!selectedExhibitionId || !selectedExhibition) {
+      setAllNodes([]);
+      setStores([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       const [nodesRes, storesRes] = await Promise.all([
         supabase.from('navigation_nodes').select('*').order('created_at', { ascending: false }),
-        supabase.from('stores').select('*'),
+        supabase.from('stores').select('*').eq('exhibition_id', selectedExhibitionId),
       ]);
 
-      setAllNodes(nodesRes.data || []);
-      setStores(storesRes.data || []);
+      const scopedStores = (storesRes.data || []) as Store[];
+      const storeIds = new Set(scopedStores.map((s) => s.id));
+      const { nodes: scopedNodes } = scopeNodesForExhibition(
+        (nodesRes.data || []) as NavigationNode[],
+        [],
+        selectedExhibition,
+        storeIds
+      );
+
+      setAllNodes(scopedNodes);
+      setStores(scopedStores);
     } catch (err) {
       console.error('Error loading blocks data:', err);
     } finally {
@@ -197,6 +216,8 @@ export function AdminBlocksPage() {
         latitude: currentBlock.latitude ? Number(currentBlock.latitude) : 6.535472,
         longitude: currentBlock.longitude ? Number(currentBlock.longitude) : 80.401000,
         type: 'poi' as const,
+        exhibition_id: selectedExhibitionId || null,
+        venue_id: selectedExhibition?.venue_id ?? null,
       };
 
       if (currentBlock.id) {

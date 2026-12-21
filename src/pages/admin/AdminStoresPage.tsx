@@ -41,10 +41,11 @@ import { formatStoreHours } from '../../utils/storeHours';
 import { KmlImportModal } from '../../components/admin/KmlImportModal';
 import { type QrCalibrateTarget } from '../../utils/qrCodeGenerator';
 import { extractBlocksFromNodes, matchStoreToBlock, parseBlockAndFloor, formatBlockAndFloor, getBlockFloorOptions, type BlockEntity } from '../../utils/blocks';
+import { scopeNodesForExhibition } from '../../services/visitorExhibitionService';
 
 export function AdminStoresPage() {
   const { user, profile } = useAuth();
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId, selectedExhibition } = useExhibition();
   const [stores, setStores] = useState<Store[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [exhibitions, setExhibitions] = useState<Exhibition[]>([]);
@@ -124,19 +125,31 @@ export function AdminStoresPage() {
   }, [user, profile?.role, selectedExhibitionId]);
 
   async function loadDependencies() {
+    if (!selectedExhibitionId && profile?.role !== 'store_admin') {
+      setCategories([]);
+      setExhibitions([]);
+      setStoreAdmins([]);
+      setExistingNodes([]);
+      setStores([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
-      const catQuery = schemaReady && selectedExhibitionId
+      const catQuery = selectedExhibitionId
         ? supabase
             .from('categories')
             .select('*')
-            .or(`exhibition_id.eq.${selectedExhibitionId},exhibition_id.is.null`)
+            .eq('exhibition_id', selectedExhibitionId)
             .order('name')
         : supabase.from('categories').select('*').order('name');
 
       const [categoriesRes, exhibitionsRes, storeAdminsRes, nodesRes] = await Promise.all([
         catQuery,
-        supabase.from('exhibitions').select('*').order('title'),
+        selectedExhibitionId
+          ? supabase.from('exhibitions').select('*').eq('id', selectedExhibitionId).order('title')
+          : supabase.from('exhibitions').select('*').order('title'),
         supabase.from('profiles').select('*').eq('role', 'store_admin').order('name'),
         supabase.from('navigation_nodes').select('*'),
       ]);
@@ -144,10 +157,23 @@ export function AdminStoresPage() {
       setCategories(categoriesRes.data || []);
       setExhibitions(exhibitionsRes.data || []);
       setStoreAdmins(storeAdminsRes.data || []);
-      setExistingNodes(nodesRes.data || []);
+
+      const loadedStores = await fetchStores();
+      if (selectedExhibition) {
+        const storeIds = new Set(loadedStores.map((s) => s.id));
+        const { nodes: scopedNodes } = scopeNodesForExhibition(
+          (nodesRes.data || []) as NavigationNode[],
+          [],
+          selectedExhibition,
+          storeIds
+        );
+        setExistingNodes(scopedNodes);
+      } else {
+        setExistingNodes(nodesRes.data || []);
+      }
 
       // Auto-upgrade any legacy 18:00 or missing stall hours to 09:00 - 21:00 (9:00 PM)
-      if (profile?.role === 'admin') {
+      if (profile?.role === 'admin' && selectedExhibitionId) {
         try {
           await supabase
             .from('stores')
@@ -156,13 +182,12 @@ export function AdminStoresPage() {
               closing_time: '21:00:00',
               updated_at: new Date().toISOString(),
             })
+            .eq('exhibition_id', selectedExhibitionId)
             .or('closing_time.eq.18:00:00,closing_time.is.null');
         } catch (syncErr) {
           console.warn('Auto-upgrading store hours notice:', syncErr);
         }
       }
-
-      await fetchStores();
     } catch (err) {
       console.error('Error loading store page dependencies:', err);
     } finally {
@@ -170,8 +195,13 @@ export function AdminStoresPage() {
     }
   }
 
-  async function fetchStores() {
+  async function fetchStores(): Promise<Store[]> {
     try {
+      if (!selectedExhibitionId && profile?.role !== 'store_admin') {
+        setStores([]);
+        return [];
+      }
+
       let query = supabase
         .from('stores')
         .select(`
@@ -189,7 +219,7 @@ export function AdminStoresPage() {
       const { data, error } = await query.order('created_at', { ascending: false });
 
       if (error) throw error;
-      const storesList = data || [];
+      const storesList = (data || []) as Store[];
       setStores(storesList);
 
       // If store_admin, automatically open the edit page for their assigned store
@@ -197,8 +227,10 @@ export function AdminStoresPage() {
         setHasAutoOpened(true);
         handleOpenEdit(storesList[0]);
       }
+      return storesList;
     } catch (err) {
       console.error('Error fetching stores:', err);
+      return [];
     }
   }
 
