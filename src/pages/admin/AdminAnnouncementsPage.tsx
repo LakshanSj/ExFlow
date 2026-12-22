@@ -95,6 +95,21 @@ export function AdminAnnouncementsPage() {
             .eq('id', broadcastId);
           if (error) throw error;
           setIsLive(false);
+
+          if (selectedExhibitionId) {
+            const ch = supabase.channel(`live-broadcast-public-feed:${selectedExhibitionId}`);
+            ch.subscribe((status) => {
+              if (status === 'SUBSCRIBED') {
+                ch.send({
+                  type: 'broadcast',
+                  event: 'broadcast_stopped',
+                  payload: { exhibitionId: selectedExhibitionId, broadcastId },
+                }).finally(() => {
+                  supabase.removeChannel(ch);
+                });
+              }
+            });
+          }
         }
       } else {
         // Start broadcast
@@ -113,25 +128,46 @@ export function AdminAnnouncementsPage() {
           exhibition_id: selectedExhibitionId || null,
         };
 
+        let savedBroadcast: Record<string, unknown> | null = null;
         if (broadcastId) {
           // Update existing
-          const { error } = await supabase
+          const { data, error } = await supabase
             .from('announcements')
             .update({ ...payload, updated_at: new Date().toISOString() })
-            .eq('id', broadcastId);
+            .eq('id', broadcastId)
+            .select()
+            .single();
           if (error) throw error;
+          savedBroadcast = data;
         } else {
           // Insert new
           const { data, error } = await supabase
             .from('announcements')
             .insert(payload)
-            .select();
+            .select()
+            .single();
           if (error) throw error;
-          if (data && data[0]) {
-            setBroadcastId(data[0].id);
+          if (data) {
+            setBroadcastId(data.id);
+            savedBroadcast = data;
           }
         }
         setIsLive(true);
+
+        if (selectedExhibitionId && savedBroadcast) {
+          const ch = supabase.channel(`live-broadcast-public-feed:${selectedExhibitionId}`);
+          ch.subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+              ch.send({
+                type: 'broadcast',
+                event: 'broadcast_started',
+                payload: { exhibitionId: selectedExhibitionId, broadcast: savedBroadcast },
+              }).finally(() => {
+                supabase.removeChannel(ch);
+              });
+            }
+          });
+        }
       }
       fetchAnnouncements();
     } catch (err) {

@@ -63,13 +63,27 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   const [isDismissed, setIsDismissed] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
+  const stopIframePlayback = useCallback(() => {
+    setIsPlaying(false);
+    if (iframeRef.current) {
+      try {
+        iframeRef.current.contentWindow?.postMessage(
+          '{"event":"command","func":"stopVideo","args":""}',
+          '*'
+        );
+      } catch {
+        // ignore cross-origin postMessage errors
+      }
+      iframeRef.current.src = 'about:blank';
+    }
+  }, []);
+
   // ── Fetch + Real-time subscription scoped to activeExhibitionId ───────────
 
   useEffect(() => {
     if (!activeExhibitionId) {
       setActiveBroadcast(null);
-      setIsPlaying(false);
-      if (iframeRef.current) iframeRef.current.src = 'about:blank';
+      stopIframePlayback();
       return;
     }
 
@@ -89,8 +103,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
           setActiveBroadcast(data[0]);
         } else {
           setActiveBroadcast(null);
-          setIsPlaying(false);
-          if (iframeRef.current) iframeRef.current.src = 'about:blank';
+          stopIframePlayback();
         }
       } catch (err) {
         console.error('LiveBroadcastContext: Error fetching active broadcast:', err);
@@ -102,6 +115,16 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
     let pollInterval: ReturnType<typeof setInterval> | null = null;
     const channel = supabase
       .channel(`live-broadcast-public-feed:${activeExhibitionId}`)
+      .on('broadcast', { event: 'broadcast_stopped' }, () => {
+        setActiveBroadcast(null);
+        stopIframePlayback();
+      })
+      .on('broadcast', { event: 'broadcast_started' }, (msg) => {
+        const incoming = (msg?.payload as { broadcast?: Announcement } | undefined)?.broadcast;
+        if (incoming && incoming.exhibition_id === activeExhibitionId && incoming.is_active) {
+          setActiveBroadcast(incoming);
+        }
+      })
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'announcements' },
@@ -115,16 +138,14 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
                 setActiveBroadcast(ann);
               } else {
                 setActiveBroadcast(null);
-                setIsPlaying(false);
-                if (iframeRef.current) iframeRef.current.src = 'about:blank';
+                stopIframePlayback();
               }
             }
           } else if (eventType === 'DELETE') {
             const oldId = payload.old.id;
             setActiveBroadcast((prev) => {
               if (prev?.id === oldId) {
-                setIsPlaying(false);
-                if (iframeRef.current) iframeRef.current.src = 'about:blank';
+                stopIframePlayback();
                 return null;
               }
               return prev;
@@ -135,19 +156,20 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           if (!pollInterval) {
-            pollInterval = setInterval(fetchScopedBroadcast, 60_000);
+            pollInterval = setInterval(fetchScopedBroadcast, 10_000);
           }
         }
       });
 
-    const backgroundPoll = setInterval(fetchScopedBroadcast, 90_000);
+    // Lightweight fallback poll so any missed socket event still terminates audio promptly
+    const backgroundPoll = setInterval(fetchScopedBroadcast, 15_000);
 
     return () => {
       if (pollInterval) clearInterval(pollInterval);
       clearInterval(backgroundPoll);
       supabase.removeChannel(channel);
     };
-  }, [activeExhibitionId]);
+  }, [activeExhibitionId, stopIframePlayback]);
 
   // ── Audio helpers ─────────────────────────────────────────────────────────
 
@@ -168,9 +190,8 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   }, [youtubeId]);
 
   const handleMute = useCallback(() => {
-    setIsPlaying(false);
-    if (iframeRef.current) iframeRef.current.src = 'about:blank';
-  }, []);
+    stopIframePlayback();
+  }, [stopIframePlayback]);
 
   const handleDismiss = useCallback(() => {
     if (activeBroadcast) {
