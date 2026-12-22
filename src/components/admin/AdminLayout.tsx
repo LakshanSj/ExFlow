@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   CalendarDays,
   Store,
-  Tag,
   Navigation2,
   Megaphone,
   Users,
@@ -64,7 +63,6 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/exhibition/dashboard', icon: <LayoutDashboard size={17} />, label: 'Exhibition Dashboard', permission: 'overview' },
       { to: '/exhibition/details', icon: <FileText size={17} />, label: 'Exhibition Details', permission: 'overview' },
-      { to: '/events', icon: <CalendarDays size={17} />, label: 'Manage Events', permission: 'schedule' },
     ],
   },
   {
@@ -72,8 +70,8 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
     section: 'Event Management',
     exhibitionScoped: true,
     items: [
+      { to: '/events', icon: <CalendarDays size={17} />, label: 'Manage Events', permission: 'schedule' },
       { to: '/stores', icon: <Store size={17} />, label: 'Exhibitors & Stalls', permission: 'exhibitors' },
-      { to: '/categories', icon: <Tag size={17} />, label: 'Categories', permission: 'exhibitors' },
       { to: '/facilities', icon: <Coffee size={17} />, label: 'Facilities', permission: 'exhibitors' },
       { to: '/announcements', icon: <Megaphone size={17} />, label: 'Announcements', permission: 'announcements' },
     ],

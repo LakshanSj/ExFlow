@@ -173,8 +173,10 @@ export function getFacilityPreset(name: string = '', categoryName: string = ''):
 
 // Helper to determine if a store record represents a facility/amenity
 export function isFacilityStore(store: Store): boolean {
+  if (store.logo_url && store.logo_url.startsWith('emoji:')) return true;
   const name = (store.name || '').toLowerCase();
   const cat = (store.categories?.name || '').toLowerCase();
+  if (cat.includes('facilit')) return true;
   const facilityKeywords = [
     'canteen',
     'cafeteria',
@@ -214,7 +216,7 @@ export function AdminFacilitiesPage() {
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [currentFacility, setCurrentFacility] = useState<Partial<Store> | null>(null);
-  const [selectedPresetId, setSelectedPresetId] = useState<string>('canteen');
+  const [facilityEmoji, setFacilityEmoji] = useState<string>('📍');
   const [autoConnectPath, setAutoConnectPath] = useState(true);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -343,18 +345,17 @@ export function AdminFacilitiesPage() {
   }
 
   // Handle opening modal to create a new facility
-  const handleOpenAdd = (presetId?: string) => {
-    const targetPreset = FACILITY_PRESETS.find((p) => p.id === presetId) || FACILITY_PRESETS[0];
-    setSelectedPresetId(targetPreset.id);
+  const handleOpenAdd = () => {
+    setFacilityEmoji('📍');
 
     // Default coordinates: venue center if available
     const defaultLat = 6.535472;
     const defaultLng = 80.401000;
 
     setCurrentFacility({
-      name: targetPreset.defaultName,
-      description: targetPreset.description,
-      floor: targetPreset.defaultFloor,
+      name: '',
+      description: '',
+      floor: '1',
       latitude: defaultLat,
       longitude: defaultLng,
       is_active: true,
@@ -366,8 +367,10 @@ export function AdminFacilitiesPage() {
 
   // Handle opening modal to edit existing facility
   const handleOpenEdit = (facility: Store) => {
-    const presetKey = getFacilityTypeKey(facility.name, facility.categories?.name || '');
-    setSelectedPresetId(presetKey);
+    const storedEmoji = facility.logo_url?.startsWith('emoji:')
+      ? facility.logo_url.slice(6)
+      : getFacilityPreset(facility.name, facility.categories?.name || '').emoji;
+    setFacilityEmoji(storedEmoji || '📍');
     setCurrentFacility({ ...facility });
     setAutoConnectPath(false);
     setFormError('');
@@ -378,21 +381,6 @@ export function AdminFacilitiesPage() {
   const handleOpenDelete = (facility: Store) => {
     setCurrentFacility(facility);
     setIsDeleteModalOpen(true);
-  };
-
-  // Switch preset inside modal
-  const handleSelectPreset = (preset: FacilityPreset) => {
-    setSelectedPresetId(preset.id);
-    if (currentFacility) {
-      // If user hasn't heavily customized the name, update with preset's default name
-      const isDefaultish = FACILITY_PRESETS.some((p) => p.defaultName === currentFacility.name);
-      setCurrentFacility({
-        ...currentFacility,
-        name: isDefaultish || !currentFacility.name ? preset.defaultName : currentFacility.name,
-        description: currentFacility.description || preset.description,
-        floor: currentFacility.floor || preset.defaultFloor,
-      });
-    }
   };
 
   // Save (insert or update) facility
@@ -413,7 +401,7 @@ export function AdminFacilitiesPage() {
       setSubmitting(true);
       setFormError('');
 
-      const activePreset = FACILITY_PRESETS.find((p) => p.id === selectedPresetId) || FACILITY_PRESETS[0];
+      const activePreset = getFacilityPreset(currentFacility.name, currentFacility.categories?.name || '');
 
       // 1. Ensure or find appropriate category
       let categoryId = currentFacility.category_id;
@@ -422,17 +410,17 @@ export function AdminFacilitiesPage() {
           .from('categories')
           .select('id')
           .eq('exhibition_id', selectedExhibitionId)
-          .ilike('name', activePreset.categoryName)
+          .ilike('name', 'Facilities')
           .limit(1);
 
         if (existingCat && existingCat.length > 0) {
           categoryId = existingCat[0].id;
         } else {
-          // Auto-create category if missing
+          // Auto-create Facilities category if missing
           const { data: newCat } = await supabase
             .from('categories')
             .insert({
-              name: activePreset.categoryName,
+              name: 'Facilities',
               color: activePreset.categoryColor,
               icon: 'MapPin',
               exhibition_id: selectedExhibitionId || null,
@@ -443,12 +431,14 @@ export function AdminFacilitiesPage() {
         }
       }
 
+      const trimmedEmoji = facilityEmoji.trim() || '📍';
       const storePayload = {
         name: currentFacility.name.trim(),
-        description: currentFacility.description || activePreset.description,
+        description: currentFacility.description?.trim() || null,
         floor: currentFacility.floor || '1',
         latitude: currentFacility.latitude,
         longitude: currentFacility.longitude,
+        logo_url: `emoji:${trimmedEmoji}`,
         category_id: categoryId || null,
         exhibition_id: currentFacility.exhibition_id ?? selectedExhibitionId ?? null,
         is_active: true,
@@ -635,7 +625,7 @@ export function AdminFacilitiesPage() {
 
           <button
             className="btn btn-primary"
-            onClick={() => handleOpenAdd('canteen')}
+            onClick={handleOpenAdd}
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
           >
             <Plus size={16} />
@@ -643,61 +633,6 @@ export function AdminFacilitiesPage() {
           </button>
         </div>
       </header>
-
-      {/* Quick Add Presets Row */}
-      <section
-        className="glass"
-        style={{
-          padding: '0.75rem 1rem',
-          borderRadius: '12px',
-          marginBottom: '1rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.5rem',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--color-muted)' }}>
-            ⚡ 1-Click Quick Add Presets:
-          </span>
-          <span style={{ fontSize: '0.72rem', color: 'var(--color-muted)' }}>
-            Click any button to open the map pin placer
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-          {FACILITY_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              onClick={() => handleOpenAdd(preset.id)}
-              className="btn btn-ghost btn-sm"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.35rem',
-                fontSize: '0.8rem',
-                padding: '0.35rem 0.65rem',
-                borderRadius: '8px',
-                background: 'rgba(255, 255, 255, 0.03)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = preset.categoryColor;
-                e.currentTarget.style.background = `${preset.categoryColor}15`;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                e.currentTarget.style.background = 'rgba(255, 255, 255, 0.03)';
-              }}
-            >
-              <span>{preset.emoji}</span>
-              <span style={{ fontWeight: 600 }}>{preset.label}</span>
-            </button>
-          ))}
-        </div>
-      </section>
 
       {/* Map Overview Drawer (Collapsible) */}
       {previewExpanded && (
@@ -721,7 +656,7 @@ export function AdminFacilitiesPage() {
             </span>
           </div>
 
-          <div style={{ height: '240px', width: '100%', borderRadius: '8px', overflow: 'hidden' }}>
+          <div style={{ minHeight: '260px', width: '100%', borderRadius: '8px' }}>
             <FormMapPicker
               latitude={facilities[0]?.latitude || 6.535472}
               longitude={facilities[0]?.longitude || 80.401000}
@@ -867,7 +802,7 @@ export function AdminFacilitiesPage() {
                     No facilities found
                   </div>
                   <div style={{ fontSize: '0.8rem', marginTop: '0.2rem' }}>
-                    Click <strong>"+ Add Facility"</strong> or choose a preset above to place your first canteen or washroom on the map!
+                    Click <strong>"+ Add Facility"</strong> to create a custom facility with a name, emoji, and map location!
                   </div>
                 </td>
               </tr>
@@ -900,7 +835,7 @@ export function AdminFacilitiesPage() {
                           fontSize: '1rem',
                         }}
                       >
-                        {preset.emoji}
+                        {facility.logo_url?.startsWith('emoji:') ? facility.logo_url.slice(6) : preset.emoji}
                       </div>
                     </td>
                     <td>
@@ -993,59 +928,35 @@ export function AdminFacilitiesPage() {
               </div>
             )}
 
-            {/* Quick Type Presets (inside modal) */}
-            <div>
-              <label className="form-label" style={{ marginBottom: '0.35rem', display: 'block' }}>
-                Select Position Type:
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.4rem' }}>
-                {FACILITY_PRESETS.map((preset) => {
-                  const isSelected = selectedPresetId === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleSelectPreset(preset)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.4rem',
-                        padding: '0.4rem 0.5rem',
-                        borderRadius: '6px',
-                        border: isSelected ? `2px solid ${preset.categoryColor}` : '1px solid var(--color-border)',
-                        background: isSelected ? `${preset.categoryColor}20` : 'rgba(255, 255, 255, 0.02)',
-                        color: isSelected ? '#fff' : 'var(--color-muted)',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      <span style={{ fontSize: '1.1rem' }}>{preset.emoji}</span>
-                      <span style={{ fontSize: '0.75rem', fontWeight: isSelected ? 700 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {preset.label}
-                      </span>
-                    </button>
-                  );
-                })}
+            {/* Emoji & Name & Floor */}
+            <div style={{ display: 'grid', gridTemplateColumns: '90px 2fr 1fr', gap: '0.75rem', alignItems: 'end' }}>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label" htmlFor="facility-emoji">Emoji</label>
+                <input
+                  id="facility-emoji"
+                  type="text"
+                  className="form-input"
+                  value={facilityEmoji}
+                  onChange={(e) => setFacilityEmoji(e.target.value)}
+                  placeholder="📍"
+                  style={{ textAlign: 'center', fontSize: '1.2rem' }}
+                />
               </div>
-            </div>
 
-            {/* Name & Floor */}
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1rem' }}>
-              <div className="form-group">
-                <label className="form-label" htmlFor="facility-name">Facility Label / Name *</label>
+              <div className="form-group" style={{ margin: 0 }}>
+                <label className="form-label" htmlFor="facility-name">Facility Name *</label>
                 <input
                   id="facility-name"
                   type="text"
                   required
                   className="form-input"
-                  placeholder="e.g. Main Canteen, Men's Washroom"
+                  placeholder="e.g. Main Canteen, Men's Washroom, Prayer Room"
                   value={currentFacility.name || ''}
                   onChange={(e) => setCurrentFacility({ ...currentFacility, name: e.target.value })}
                 />
               </div>
 
-              <div className="form-group">
+              <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="facility-floor">Floor / Level</label>
                 <input
                   id="facility-floor"
@@ -1056,6 +967,32 @@ export function AdminFacilitiesPage() {
                   onChange={(e) => setCurrentFacility({ ...currentFacility, floor: e.target.value })}
                 />
               </div>
+            </div>
+
+            {/* Quick Emoji Picker */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--color-muted)', marginRight: '0.25rem' }}>Quick emojis:</span>
+              {['📍', '🍽️', '☕', '🚻', '🚹', '🚺', '♿', '💧', '🩹', 'ℹ️', '🚪', '🔌', '🅿️', '🕌'].map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => setFacilityEmoji(em)}
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 6,
+                    border: facilityEmoji === em ? '2px solid #E9411B' : '1px solid #D6D3CB',
+                    background: facilityEmoji === em ? '#FFF5F2' : '#fff',
+                    fontSize: '0.95rem',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {em}
+                </button>
+              ))}
             </div>
 
             {/* Description / Location hints */}
@@ -1082,7 +1019,7 @@ export function AdminFacilitiesPage() {
                 </span>
               </div>
 
-              <div style={{ height: '220px', width: '100%', borderRadius: '8px', overflow: 'hidden' }}>
+              <div style={{ minHeight: '260px', width: '100%', borderRadius: '8px' }}>
                 <FormMapPicker
                   latitude={currentFacility.latitude || 6.535472}
                   longitude={currentFacility.longitude || 80.401000}

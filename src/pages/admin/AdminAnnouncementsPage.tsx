@@ -7,7 +7,7 @@ import { useExhibition } from '../../contexts/ExhibitionContext';
 
 export function AdminAnnouncementsPage() {
   const { user } = useAuth();
-  const { selectedExhibitionId, schemaReady } = useExhibition();
+  const { selectedExhibitionId } = useExhibition();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -110,10 +110,8 @@ export function AdminAnnouncementsPage() {
           type: 'broadcast',
           is_active: true,
           created_by: user.id,
+          exhibition_id: selectedExhibitionId || null,
         };
-        if (schemaReady) {
-          payload.exhibition_id = selectedExhibitionId || null;
-        }
 
         if (broadcastId) {
           // Update existing
@@ -184,10 +182,8 @@ export function AdminAnnouncementsPage() {
         type: currentAnnouncement.type || 'info',
         is_active: !!currentAnnouncement.is_active,
         created_by: user.id,
+        exhibition_id: currentAnnouncement.exhibition_id ?? selectedExhibitionId ?? null,
       };
-      if (schemaReady) {
-        payload.exhibition_id = currentAnnouncement.exhibition_id ?? selectedExhibitionId ?? null;
-      }
 
       if (currentAnnouncement.id) {
         // Update

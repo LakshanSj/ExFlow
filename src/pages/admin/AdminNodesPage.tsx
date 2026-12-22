@@ -1404,7 +1404,7 @@ export function AdminNodesPage() {
 
             <div className="form-group">
               <label className="form-label">Position Picker</label>
-              <div style={{ height: '180px', width: '100%' }}>
+              <div style={{ minHeight: '260px', width: '100%' }}>
                 <FormMapPicker
                   latitude={currentNode.latitude || 0}
                   longitude={currentNode.longitude || 0}

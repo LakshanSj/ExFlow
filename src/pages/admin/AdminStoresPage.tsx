@@ -25,7 +25,6 @@ import {
   type Store,
   type Category,
   type Exhibition,
-  type StoreImage,
   type Promotion,
   type Profile,
   type NavigationNode,
@@ -80,14 +79,12 @@ export function AdminStoresPage() {
   const [hasAutoOpened, setHasAutoOpened] = useState(false);
 
   // Tab state inside modal
-  const [activeModalTab, setActiveModalTab] = useState<'details' | 'gallery' | 'promotions'>('details');
+  const [activeModalTab, setActiveModalTab] = useState<'details' | 'promotions'>('details');
 
   // Sub-resource states (linked to current edited store)
-  const [galleryImages, setGalleryImages] = useState<StoreImage[]>([]);
   const [promotions, setPromotions] = useState<Promotion[]>([]);
 
   // Form inputs for new sub-resources
-  const [newImageUrl, setNewImageUrl] = useState('');
   const [promoTitle, setPromoTitle] = useState('');
   const [promoDesc, setPromoDesc] = useState('');
   const [promoCode, setPromoCode] = useState('');
@@ -99,6 +96,120 @@ export function AdminStoresPage() {
   // QR Code State
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
   const [qrTarget, setQrTarget] = useState<QrCalibrateTarget | null>(null);
+
+  // Category Management & Inline Creation State
+  const [isCategoriesModalOpen, setIsCategoriesModalOpen] = useState(false);
+  const [showInlineCatForm, setShowInlineCatForm] = useState(false);
+  const [inlineCatName, setInlineCatName] = useState('');
+  const [inlineCatColor, setInlineCatColor] = useState('#E9411B');
+  const [savingInlineCat, setSavingInlineCat] = useState(false);
+  const [inlineCatError, setInlineCatError] = useState('');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [catFormName, setCatFormName] = useState('');
+  const [catFormColor, setCatFormColor] = useState('#6366f1');
+  const [savingCat, setSavingCat] = useState(false);
+  const [catFormError, setCatFormError] = useState('');
+
+  const handleCreateInlineCategory = async () => {
+    const name = inlineCatName.trim();
+    if (!name) {
+      setInlineCatError('Category name is required.');
+      return;
+    }
+    setSavingInlineCat(true);
+    setInlineCatError('');
+    try {
+      const targetExhibitionId = currentStore?.exhibition_id || selectedExhibitionId || null;
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({
+          name,
+          color: inlineCatColor || '#E9411B',
+          icon: 'Tag',
+          exhibition_id: targetExhibitionId,
+        })
+        .select('*')
+        .single();
+      if (error) throw error;
+      if (data) {
+        const created = data as Category;
+        setCategories((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        setCurrentStore((prev) => (prev ? { ...prev, category_id: created.id } : prev));
+      }
+      setInlineCatName('');
+      setShowInlineCatForm(false);
+    } catch (err) {
+      setInlineCatError(err instanceof Error ? err.message : 'Failed to create category.');
+    } finally {
+      setSavingInlineCat(false);
+    }
+  };
+
+  const handleSaveCategoryFromModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = catFormName.trim();
+    if (!name) {
+      setCatFormError('Category name is required.');
+      return;
+    }
+    setSavingCat(true);
+    setCatFormError('');
+    try {
+      if (editingCatId) {
+        const { data, error } = await supabase
+          .from('categories')
+          .update({ name, color: catFormColor || '#6366f1' })
+          .eq('id', editingCatId)
+          .select('*')
+          .single();
+        if (error) throw error;
+        if (data) {
+          const updated = data as Category;
+          setCategories((prev) =>
+            prev.map((c) => (c.id === editingCatId ? updated : c)).sort((a, b) => a.name.localeCompare(b.name))
+          );
+        }
+      } else {
+        const { data, error } = await supabase
+          .from('categories')
+          .insert({
+            name,
+            color: catFormColor || '#6366f1',
+            icon: 'Tag',
+            exhibition_id: selectedExhibitionId || null,
+          })
+          .select('*')
+          .single();
+        if (error) throw error;
+        if (data) {
+          const created = data as Category;
+          setCategories((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        }
+      }
+      setEditingCatId(null);
+      setCatFormName('');
+      setCatFormColor('#6366f1');
+    } catch (err) {
+      setCatFormError(err instanceof Error ? err.message : 'Failed to save category.');
+    } finally {
+      setSavingCat(false);
+    }
+  };
+
+  const handleDeleteCategoryFromModal = async (cat: Category) => {
+    if (!window.confirm(`Delete category "${cat.name}"? Exhibitors using it will become uncategorized.`)) {
+      return;
+    }
+    try {
+      const { error } = await supabase.from('categories').delete().eq('id', cat.id);
+      if (error) throw error;
+      setCategories((prev) => prev.filter((c) => c.id !== cat.id));
+      if (selectedCategoryFilter === cat.id) setSelectedCategoryFilter('');
+      await fetchStores();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
 
   const handleOpenQrCode = (store: Store) => {
     const lat = store.latitude ?? 6.535472;
@@ -234,17 +345,17 @@ export function AdminStoresPage() {
     }
   }
 
-  // Load photos and promotions for the selected store when editing
+  // Load promotions for the selected store when editing
   async function loadStoreSubResources(storeId: string) {
     try {
-      const [imagesRes, promosRes] = await Promise.all([
-        supabase.from('store_images').select('*').eq('store_id', storeId).order('created_at', { ascending: false }),
-        supabase.from('promotions').select('*').eq('store_id', storeId).order('created_at', { ascending: false }),
-      ]);
-      setGalleryImages(imagesRes.data || []);
+      const promosRes = await supabase
+        .from('promotions')
+        .select('*')
+        .eq('store_id', storeId)
+        .order('created_at', { ascending: false });
       setPromotions(promosRes.data || []);
     } catch (err) {
-      console.error('Error fetching store gallery/promos:', err);
+      console.error('Error fetching store promotions:', err);
     }
   }
 
@@ -294,7 +405,6 @@ export function AdminStoresPage() {
     });
     setFormError('');
     setActiveModalTab('details');
-    setGalleryImages([]);
     setPromotions([]);
     setIsFormModalOpen(true);
   };
@@ -324,9 +434,6 @@ export function AdminStoresPage() {
       setSubmitting(true);
       setFormError('');
 
-      const matchedBlock = matchStoreToBlock(currentStore, realBlocks);
-      const finalBlockNodeId = currentStore.block_node_id || matchedBlock?.id || null;
-
       const payload = {
         name: currentStore.name,
         description: currentStore.description || null,
@@ -334,7 +441,6 @@ export function AdminStoresPage() {
         category_id: currentStore.category_id || null,
         exhibition_id: currentStore.exhibition_id || selectedExhibitionId || null,
         floor: currentStore.floor || null,
-        block_node_id: finalBlockNodeId,
         opening_time: currentStore.opening_time || null,
         closing_time: currentStore.closing_time || null,
         latitude: currentStore.latitude ? Number(currentStore.latitude) : null,
@@ -367,7 +473,13 @@ export function AdminStoresPage() {
       setIsFormModalOpen(false);
       fetchStores();
     } catch (err: unknown) {
-      setFormError(err instanceof Error ? err.message : 'Operation failed');
+      const msg =
+        err instanceof Error
+          ? err.message
+          : (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string')
+            ? (err as { message: string }).message
+            : 'Operation failed';
+      setFormError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -524,38 +636,6 @@ export function AdminStoresPage() {
   };
 
   // --- SUB-RESOURCES INLINE ACTIONS ---
-
-  const handleAddImage = async () => {
-    if (!currentStore?.id || !newImageUrl.trim()) return;
-    try {
-      const { error } = await supabase
-        .from('store_images')
-        .insert({
-          store_id: currentStore.id,
-          image_url: newImageUrl.trim(),
-        });
-      if (error) throw error;
-      setNewImageUrl('');
-      loadStoreSubResources(currentStore.id);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not add image');
-    }
-  };
-
-  const handleDeleteImage = async (imageId: string) => {
-    try {
-      const { error } = await supabase
-        .from('store_images')
-        .delete()
-        .eq('id', imageId);
-      if (error) throw error;
-      if (currentStore?.id) {
-        loadStoreSubResources(currentStore.id);
-      }
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Could not delete image');
-    }
-  };
 
   const handleSavePromotion = async () => {
     if (!currentStore?.id || !promoTitle.trim()) return;
@@ -859,6 +939,20 @@ export function AdminStoresPage() {
         actions={
           profile?.role !== 'store_admin' ? (
             <>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setEditingCatId(null);
+                  setCatFormName('');
+                  setCatFormColor('#6366f1');
+                  setCatFormError('');
+                  setIsCategoriesModalOpen(true);
+                }}
+                title="Create, edit, or delete exhibitor categories"
+              >
+                <Tag size={14} />
+                <span>Categories ({categories.length})</span>
+              </button>
               <button
                 className="btn btn-ghost btn-sm"
                 onClick={handleSetAllStoresDefaultHours}
@@ -1243,13 +1337,6 @@ export function AdminStoresPage() {
               </button>
               <button
                 type="button"
-                className={`btn btn-sm ${activeModalTab === 'gallery' ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setActiveModalTab('gallery')}
-              >
-                <ImageIcon size={14} /> Gallery Images ({galleryImages.length})
-              </button>
-              <button
-                type="button"
                 className={`btn btn-sm ${activeModalTab === 'promotions' ? 'btn-primary' : 'btn-ghost'}`}
                 onClick={() => setActiveModalTab('promotions')}
               >
@@ -1290,12 +1377,13 @@ export function AdminStoresPage() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="store-cat">Category</label>
+              <div className="form-group">
+                <label className="form-label" htmlFor="store-cat">Category</label>
+                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                   <select
                     id="store-cat"
                     className="form-select"
+                    style={{ flex: 1, minWidth: 0 }}
                     value={currentStore.category_id || ''}
                     onChange={(e) => setCurrentStore({ ...currentStore, category_id: e.target.value })}
                   >
@@ -1306,24 +1394,91 @@ export function AdminStoresPage() {
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${showInlineCatForm ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={() => {
+                      setShowInlineCatForm((prev) => !prev);
+                      setInlineCatError('');
+                    }}
+                    style={{
+                      flexShrink: 0,
+                      height: '38px',
+                      whiteSpace: 'nowrap',
+                      border: showInlineCatForm ? 'none' : '1px solid #D6D3CB',
+                      background: showInlineCatForm ? '#111111' : '#FAF9F6',
+                    }}
+                  >
+                    <Plus size={14} />
+                    <span>{showInlineCatForm ? 'Cancel' : 'New Category'}</span>
+                  </button>
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label" htmlFor="store-ex">Exhibition Event</label>
-                  <select
-                    id="store-ex"
-                    className="form-select"
-                    value={currentStore.exhibition_id || ''}
-                    onChange={(e) => setCurrentStore({ ...currentStore, exhibition_id: e.target.value })}
+                {showInlineCatForm && (
+                  <div
+                    style={{
+                      marginTop: '0.6rem',
+                      padding: '0.75rem',
+                      borderRadius: '10px',
+                      border: '1px solid #D6D3CB',
+                      background: '#FAF9F6',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.55rem',
+                    }}
                   >
-                    <option value="">Standalone (No Exhibition)</option>
-                    {exhibitions.map((ex) => (
-                      <option key={ex.id} value={ex.id}>
-                        {ex.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#111111', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      Create &amp; Assign Category
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="e.g. Robotics, Food & Beverage, Hardware..."
+                        value={inlineCatName}
+                        onChange={(e) => setInlineCatName(e.target.value)}
+                        style={{ flex: 1, minWidth: '180px' }}
+                      />
+                      <label
+                        title="Category color"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          padding: '0 0.5rem',
+                          height: '38px',
+                          borderRadius: '8px',
+                          border: '1px solid #D6D3CB',
+                          background: '#fff',
+                          fontSize: '0.78rem',
+                          color: '#57534E',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="color"
+                          value={inlineCatColor}
+                          onChange={(e) => setInlineCatColor(e.target.value)}
+                          style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                        />
+                        <span>Color</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={handleCreateInlineCategory}
+                        disabled={savingInlineCat || !inlineCatName.trim()}
+                        style={{ height: '38px' }}
+                      >
+                        <Check size={14} />
+                        <span>{savingInlineCat ? 'Creating...' : 'Create & Select'}</span>
+                      </button>
+                    </div>
+                    {inlineCatError && (
+                      <span style={{ fontSize: '0.76rem', color: '#DC2626' }}>{inlineCatError}</span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {profile?.role === 'admin' && (
@@ -1526,7 +1681,7 @@ export function AdminStoresPage() {
 
               <div className="form-group">
                 <label className="form-label">Position Picker</label>
-                <div style={{ height: '180px', width: '100%' }}>
+                <div style={{ width: '100%', minHeight: '260px' }}>
                   <FormMapPicker
                     latitude={currentStore.latitude || 0}
                     longitude={currentStore.longitude || 0}
@@ -1652,91 +1807,6 @@ export function AdminStoresPage() {
                 </button>
               </div>
             </form>
-          )}
-
-          {activeModalTab === 'gallery' && currentStore.id && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              {/* Add New Image File upload */}
-              <div className="form-group">
-                <label className="form-label">Upload New Gallery Photos (Multiple Selection Allowed)</label>
-                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={async (e) => {
-                      const files = e.target.files;
-                      if (!files || files.length === 0 || !currentStore?.id) return;
-                      try {
-                        setSubmitting(true);
-                        
-                        // Upload all images concurrently
-                        const insertPromises = Array.from(files).map(async (file) => {
-                          const url = await uploadImage(file);
-                          return {
-                            store_id: currentStore.id!,
-                            image_url: url,
-                          };
-                        });
-                        
-                        const payload = await Promise.all(insertPromises);
-                        
-                        // Bulk insert images into database
-                        const { error } = await supabase
-                          .from('store_images')
-                          .insert(payload);
-                        
-                        if (error) throw error;
-                        loadStoreSubResources(currentStore.id);
-                      } catch (err: unknown) {
-                        alert('Upload failed: ' + (err instanceof Error ? err.message : 'Unknown error'));
-                      } finally {
-                        setSubmitting(false);
-                        e.target.value = ''; // reset file input
-                      }
-                    }}
-                    className="form-input"
-                    style={{ fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end', marginTop: '0.5rem' }}>
-                  <input
-                    type="url"
-                    className="form-input"
-                    value={newImageUrl}
-                    onChange={(e) => setNewImageUrl(e.target.value)}
-                    placeholder="Or enter gallery image URL manually..."
-                    style={{ fontSize: '0.85rem', flex: 1 }}
-                  />
-                  <button type="button" className="btn btn-ghost" onClick={handleAddImage} disabled={!newImageUrl.trim()}>
-                    Add URL
-                  </button>
-                </div>
-              </div>
-
-              {/* Images list */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '1rem', maxHeight: '300px', overflowY: 'auto' }}>
-                {galleryImages.length === 0 ? (
-                  <p style={{ gridColumn: '1 / -1', color: 'var(--color-muted)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem' }}>
-                    No gallery images added yet.
-                  </p>
-                ) : (
-                  galleryImages.map((img) => (
-                    <div key={img.id} style={{ position: 'relative', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--color-border)', height: '90px' }}>
-                      <img src={img.image_url} alt="Gallery" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteImage(img.id)}
-                        className="btn btn-danger btn-icon"
-                        style={{ position: 'absolute', right: '4px', top: '4px', padding: '0.2rem', borderRadius: '4px' }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
           )}
 
           {activeModalTab === 'promotions' && currentStore.id && (
@@ -1991,6 +2061,131 @@ export function AdminStoresPage() {
           loadDependencies();
         }}
       />
+
+      {/* Manage Categories Modal */}
+      {isCategoriesModalOpen && (
+      <AdminModal
+        onClose={() => setIsCategoriesModalOpen(false)}
+        title="Manage Categories"
+        maxWidth={560}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <form
+            onSubmit={handleSaveCategoryFromModal}
+            style={{
+              display: 'flex',
+              gap: '0.5rem',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              padding: '0.75rem',
+              borderRadius: '8px',
+              border: '1px solid #D6D3CB',
+              background: '#FAF9F6',
+            }}
+          >
+            <input
+              type="text"
+              className="form-input"
+              placeholder={editingCatId ? 'Update category name...' : 'New category name...'}
+              value={catFormName}
+              onChange={(e) => setCatFormName(e.target.value)}
+              style={{ flex: 1, minWidth: '180px' }}
+              required
+            />
+            <input
+              type="color"
+              value={catFormColor}
+              onChange={(e) => setCatFormColor(e.target.value)}
+              title="Category color"
+              style={{ width: 38, height: 38, padding: 2, borderRadius: 6, border: '1px solid #D6D3CB', background: '#fff', cursor: 'pointer' }}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingCat}>
+              <Check size={14} />
+              {savingCat ? 'Saving...' : editingCatId ? 'Save' : 'Add'}
+            </button>
+            {editingCatId && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setEditingCatId(null);
+                  setCatFormName('');
+                  setCatFormColor('#6366f1');
+                  setCatFormError('');
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </form>
+
+          {catFormError && (
+            <div style={{ fontSize: '0.82rem', color: '#DC2626' }}>{catFormError}</div>
+          )}
+
+          {categories.length === 0 ? (
+            <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--admin-text-muted)', fontSize: '0.86rem' }}>
+              No categories created for this exhibition yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', maxHeight: '320px', overflowY: 'auto' }}>
+              {categories.map((cat) => (
+                <div
+                  key={cat.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.55rem 0.75rem',
+                    borderRadius: '8px',
+                    border: '1px solid #E5E7EB',
+                    background: '#fff',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: '4px',
+                        background: cat.color || '#6366f1',
+                        display: 'inline-block',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span style={{ fontWeight: 600, fontSize: '0.88rem' }}>{cat.name}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      title="Edit category"
+                      onClick={() => {
+                        setEditingCatId(cat.id);
+                        setCatFormName(cat.name);
+                        setCatFormColor(cat.color || '#6366f1');
+                        setCatFormError('');
+                      }}
+                    >
+                      <Edit2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      title="Delete category"
+                      style={{ color: '#DC2626' }}
+                      onClick={() => handleDeleteCategoryFromModal(cat)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </AdminModal>
+      )}
     </main>
   );
 }

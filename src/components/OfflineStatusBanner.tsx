@@ -4,7 +4,7 @@ import { useNetworkStatus } from '../contexts/NetworkContext';
 export function OfflineStatusBanner() {
   const { status, lastSyncedAt, pendingQueueCount, syncNow } = useNetworkStatus();
 
-  if (status === 'online' && pendingQueueCount === 0) {
+  if (status === 'stale' || (status === 'online' && pendingQueueCount === 0)) {
     return null;
   }
 

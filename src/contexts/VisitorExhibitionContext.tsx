@@ -108,6 +108,20 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
     load();
   }, [load]);
 
+  useEffect(() => {
+    const id = exhibition?.id ?? null;
+    (window as Window & { __exflowActiveVisitorExhibitionId?: string | null }).__exflowActiveVisitorExhibitionId = id;
+    window.dispatchEvent(
+      new CustomEvent('visitor-exhibition-changed', { detail: { exhibitionId: id } })
+    );
+    return () => {
+      (window as Window & { __exflowActiveVisitorExhibitionId?: string | null }).__exflowActiveVisitorExhibitionId = null;
+      window.dispatchEvent(
+        new CustomEvent('visitor-exhibition-changed', { detail: { exhibitionId: null } })
+      );
+    };
+  }, [exhibition?.id]);
+
   const basePath = exhibition
     ? getExhibitionPublicPath(exhibition)
     : routeKey

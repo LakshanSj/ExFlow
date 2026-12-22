@@ -177,18 +177,58 @@ export function ExhibitionWorkspacePage({ section }: ExhibitionWorkspacePageProp
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
 
+  const fileToCompressedDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image file.'));
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result) {
+          reject(new Error('Empty image data.'));
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve(result);
+        img.onload = () => {
+          const maxDim = 960;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(result);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.src = result;
+      };
+      reader.readAsDataURL(file);
+    });
+
   const uploadEventImage = async (file: File, target: 'new' | 'edit') => {
     if (target === 'new') setUploadingNewEventImage(true);
     else setUploadingEditEventImage(true);
 
     try {
-      const ext = file.name.split('.').pop() || 'png';
-      const path = `events/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-      const { error: upErr } = await supabase.storage.from('store-assets').upload(path, file);
-      if (upErr) throw upErr;
-      const { data } = supabase.storage.from('store-assets').getPublicUrl(path);
-      if (target === 'new') setNewEventImageUrl(data.publicUrl);
-      else setEditEventImageUrl(data.publicUrl);
+      let resolvedUrl = '';
+      try {
+        const ext = file.name.split('.').pop() || 'png';
+        const path = `events/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: upErr } = await supabase.storage.from('store-assets').upload(path, file);
+        if (upErr) throw upErr;
+        const { data } = supabase.storage.from('store-assets').getPublicUrl(path);
+        resolvedUrl = data.publicUrl;
+      } catch {
+        // Fallback when Supabase storage RLS restricts non-global-admin uploads
+        resolvedUrl = await fileToCompressedDataUrl(file);
+      }
+
+      if (target === 'new') setNewEventImageUrl(resolvedUrl);
+      else setEditEventImageUrl(resolvedUrl);
+      showToast('Event image ready.');
     } catch (err) {
       console.error('Event image upload failed:', err);
       showToast(err instanceof Error ? err.message : 'Event image upload failed.');

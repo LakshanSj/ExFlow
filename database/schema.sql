@@ -336,11 +336,29 @@ CREATE POLICY "Anyone can view store assets"
 
 CREATE POLICY "Admins can upload store assets"
   ON storage.objects FOR INSERT
-  WITH CHECK (bucket_id = 'store-assets' AND public.is_admin());
+  WITH CHECK (
+    bucket_id = 'store-assets'
+    AND (
+      public.is_admin()
+      OR EXISTS (
+        SELECT 1 FROM public.exhibition_members em
+        WHERE em.user_id = auth.uid() AND em.status = 'active'
+      )
+    )
+  );
 
 CREATE POLICY "Admins can delete store assets"
   ON storage.objects FOR DELETE
-  USING (bucket_id = 'store-assets' AND public.is_admin());
+  USING (
+    bucket_id = 'store-assets'
+    AND (
+      public.is_admin()
+      OR EXISTS (
+        SELECT 1 FROM public.exhibition_members em
+        WHERE em.user_id = auth.uid() AND em.status = 'active'
+      )
+    )
+  );
 
 
 -- â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•

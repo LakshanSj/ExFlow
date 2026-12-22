@@ -7,6 +7,7 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
+import { useLocation } from 'react-router-dom';
 import { supabase, type Announcement } from '../lib/supabase';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -35,19 +36,72 @@ const LiveBroadcastContext = createContext<LiveBroadcastContextValue | null>(nul
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const isInsideExhibitionRoute =
+    location.pathname.startsWith('/exhibitions/') || location.pathname.startsWith('/exhibition/');
+
+  const [scopedExhibitionId, setScopedExhibitionId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return (window as Window & { __exflowActiveVisitorExhibitionId?: string | null }).__exflowActiveVisitorExhibitionId ?? null;
+  });
+
+  useEffect(() => {
+    const handleExhibitionChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ exhibitionId?: string | null }>).detail;
+      setScopedExhibitionId(detail?.exhibitionId ?? null);
+    };
+    window.addEventListener('visitor-exhibition-changed', handleExhibitionChange);
+    return () => {
+      window.removeEventListener('visitor-exhibition-changed', handleExhibitionChange);
+    };
+  }, []);
+
+  const activeExhibitionId = isInsideExhibitionRoute ? scopedExhibitionId : null;
+
   const [activeBroadcast, setActiveBroadcast] = useState<Announcement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  // ── Fetch + Real-time subscription ────────────────────────────────────────
+  // ── Fetch + Real-time subscription scoped to activeExhibitionId ───────────
 
   useEffect(() => {
-    fetchActiveBroadcast();
+    if (!activeExhibitionId) {
+      setActiveBroadcast(null);
+      setIsPlaying(false);
+      if (iframeRef.current) iframeRef.current.src = 'about:blank';
+      return;
+    }
+
+    const fetchScopedBroadcast = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('announcements')
+          .select('*')
+          .eq('type', 'broadcast')
+          .eq('is_active', true)
+          .eq('exhibition_id', activeExhibitionId)
+          .order('updated_at', { ascending: false })
+          .limit(1);
+
+        if (error) throw error;
+        if (data && data.length > 0) {
+          setActiveBroadcast(data[0]);
+        } else {
+          setActiveBroadcast(null);
+          setIsPlaying(false);
+          if (iframeRef.current) iframeRef.current.src = 'about:blank';
+        }
+      } catch (err) {
+        console.error('LiveBroadcastContext: Error fetching active broadcast:', err);
+      }
+    };
+
+    fetchScopedBroadcast();
 
     let pollInterval: ReturnType<typeof setInterval> | null = null;
     const channel = supabase
-      .channel('live-broadcast-public-feed')
+      .channel(`live-broadcast-public-feed:${activeExhibitionId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'announcements' },
@@ -55,6 +109,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
           const { eventType } = payload;
           if (eventType === 'INSERT' || eventType === 'UPDATE') {
             const ann = payload.new as Announcement;
+            if (ann.exhibition_id !== activeExhibitionId) return;
             if (ann.type === 'broadcast') {
               if (ann.is_active) {
                 setActiveBroadcast(ann);
@@ -80,40 +135,19 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           if (!pollInterval) {
-            pollInterval = setInterval(fetchActiveBroadcast, 60_000);
+            pollInterval = setInterval(fetchScopedBroadcast, 60_000);
           }
         }
       });
 
-    const backgroundPoll = setInterval(fetchActiveBroadcast, 90_000);
+    const backgroundPoll = setInterval(fetchScopedBroadcast, 90_000);
 
     return () => {
       if (pollInterval) clearInterval(pollInterval);
       clearInterval(backgroundPoll);
       supabase.removeChannel(channel);
     };
-  }, []);
-
-  async function fetchActiveBroadcast() {
-    try {
-      const { data, error } = await supabase
-        .from('announcements')
-        .select('*')
-        .eq('type', 'broadcast')
-        .eq('is_active', true)
-        .order('updated_at', { ascending: false })
-        .limit(1);
-
-      if (error) throw error;
-      if (data && data.length > 0) {
-        setActiveBroadcast(data[0]);
-      } else {
-        setActiveBroadcast(null);
-      }
-    } catch (err) {
-      console.error('LiveBroadcastContext: Error fetching active broadcast:', err);
-    }
-  }
+  }, [activeExhibitionId]);
 
   // ── Audio helpers ─────────────────────────────────────────────────────────
 

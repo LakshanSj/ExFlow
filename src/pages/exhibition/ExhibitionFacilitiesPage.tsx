@@ -44,7 +44,12 @@ export function ExhibitionFacilitiesPage() {
                 </span>
                 <span className="text-[12px] text-[#57534E]">{fac.floor || 'Ground Floor'}</span>
               </div>
-              <h2 className="text-[16px] font-extrabold text-[#111111] m-0">{fac.name}</h2>
+              <h2 className="text-[16px] font-extrabold text-[#111111] m-0 flex items-center gap-2">
+                {fac.logo_url?.startsWith('emoji:') && (
+                  <span aria-hidden="true">{fac.logo_url.slice(6)}</span>
+                )}
+                <span>{fac.name}</span>
+              </h2>
               {fac.description && (
                 <p className="text-[12.5px] text-[#57534E] m-0 line-clamp-2">{fac.description}</p>
               )}

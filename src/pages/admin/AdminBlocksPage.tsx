@@ -796,7 +796,7 @@ export function AdminBlocksPage() {
             {/* Position Picker */}
             <div className="form-group">
               <label className="form-label">Pick Location on Campus Map</label>
-              <div style={{ height: '200px', width: '100%', borderRadius: '8px', overflow: 'hidden' }}>
+              <div style={{ minHeight: '260px', width: '100%', borderRadius: '8px' }}>
                 <FormMapPicker
                   latitude={currentBlock.latitude || 6.535472}
                   longitude={currentBlock.longitude || 80.401000}

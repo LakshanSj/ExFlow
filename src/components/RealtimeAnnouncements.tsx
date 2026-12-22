@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Megaphone, X, Bell, AlertTriangle, AlertCircle, Check, Radio, Info } from 'lucide-react';
 import { supabase, type Announcement } from '../lib/supabase';
 // Background image removed; using clean solid/gradient surface
@@ -40,6 +41,28 @@ export function isUserFacingAnnouncement(ann: Partial<Announcement> | null | und
 }
 
 export function RealtimeAnnouncements() {
+  const location = useLocation();
+  const isInsideExhibitionRoute =
+    location.pathname.startsWith('/exhibitions/') || location.pathname.startsWith('/exhibition/');
+
+  const [scopedExhibitionId, setScopedExhibitionId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return (window as Window & { __exflowActiveVisitorExhibitionId?: string | null }).__exflowActiveVisitorExhibitionId ?? null;
+  });
+
+  useEffect(() => {
+    const handleExhibitionChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ exhibitionId?: string | null }>).detail;
+      setScopedExhibitionId(detail?.exhibitionId ?? null);
+    };
+    window.addEventListener('visitor-exhibition-changed', handleExhibitionChange);
+    return () => {
+      window.removeEventListener('visitor-exhibition-changed', handleExhibitionChange);
+    };
+  }, []);
+
+  const activeExhibitionId = isInsideExhibitionRoute ? scopedExhibitionId : null;
+
   const [activeToast, setActiveToast] = useState<Announcement | null>(null);
   const [emergencyAlert, setEmergencyAlert] = useState<Announcement | null>(null);
   const [history, setHistory] = useState<Announcement[]>([]);
@@ -55,9 +78,6 @@ export function RealtimeAnnouncements() {
   }, [unreadCount]);
 
   useEffect(() => {
-    fetchActiveAnnouncements();
-    const unsubscribe = setupRealtimeSubscription();
-
     // Listen to open-history window events
     const handleOpenHistory = () => setIsHistoryOpen(true);
     window.addEventListener('open-announcements-history', handleOpenHistory);
@@ -76,18 +96,35 @@ export function RealtimeAnnouncements() {
     }
 
     return () => {
-      unsubscribe();
       window.removeEventListener('open-announcements-history', handleOpenHistory);
       window.removeEventListener('request-announcements-unread-count', handleRequestCount);
     };
   }, []);
 
-  async function fetchActiveAnnouncements() {
+  useEffect(() => {
+    if (!activeExhibitionId) {
+      setActiveToast(null);
+      setEmergencyAlert(null);
+      setHistory([]);
+      setUnreadCount(0);
+      return;
+    }
+
+    fetchActiveAnnouncements(activeExhibitionId);
+    const unsubscribe = setupRealtimeSubscription(activeExhibitionId);
+
+    return () => {
+      unsubscribe();
+    };
+  }, [activeExhibitionId]);
+
+  async function fetchActiveAnnouncements(exhibitionId: string) {
     try {
       const { data, error } = await supabase
         .from('announcements')
         .select('*')
         .eq('is_active', true)
+        .eq('exhibition_id', exhibitionId)
         .in('type', ['info', 'warning', 'emergency'])
         .order('created_at', { ascending: false })
         .limit(10);
@@ -101,11 +138,10 @@ export function RealtimeAnnouncements() {
     }
   }
 
-  function setupRealtimeSubscription() {
+  function setupRealtimeSubscription(exhibitionId: string) {
     let pollInterval: ReturnType<typeof setInterval> | null = null;
-    // Use standardized topic to allow Supabase to efficiently broadcast without creating 500 unique channel topics
     const channel = supabase
-      .channel('announcements-public-broadcast')
+      .channel(`announcements-public-broadcast:${exhibitionId}`)
       .on(
         'postgres_changes',
         {
@@ -118,11 +154,12 @@ export function RealtimeAnnouncements() {
           
           if (eventType === 'INSERT') {
             const newAnn = payload.new as Announcement;
-            if (isUserFacingAnnouncement(newAnn)) {
+            if (newAnn.exhibition_id === exhibitionId && isUserFacingAnnouncement(newAnn)) {
               handleNewIncomingAnnouncement(newAnn);
             }
           } else if (eventType === 'UPDATE') {
             const updatedAnn = payload.new as Announcement;
+            if (updatedAnn.exhibition_id !== exhibitionId) return;
             if (isUserFacingAnnouncement(updatedAnn)) {
               handleNewIncomingAnnouncement(updatedAnn);
             } else {
@@ -143,13 +180,13 @@ export function RealtimeAnnouncements() {
         // High traffic fallback: If WebSocket fails or hits quota, fall back to lightweight HTTP polling
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           if (!pollInterval) {
-            pollInterval = setInterval(fetchActiveAnnouncements, 60_000);
+            pollInterval = setInterval(() => fetchActiveAnnouncements(exhibitionId), 60_000);
           }
         }
       });
 
     // 90s safety interval for mobile background tabs
-    const backgroundPoll = setInterval(fetchActiveAnnouncements, 90_000);
+    const backgroundPoll = setInterval(() => fetchActiveAnnouncements(exhibitionId), 90_000);
 
     return () => {
       if (pollInterval) clearInterval(pollInterval);

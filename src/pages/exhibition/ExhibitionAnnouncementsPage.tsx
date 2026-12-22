@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
-import { AlertTriangle, Info, Megaphone } from 'lucide-react';
+import { AlertTriangle, Info, Megaphone, Radio, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useVisitorExhibition } from '../../contexts/VisitorExhibitionContext';
+import { useLiveBroadcast } from '../../contexts/LiveBroadcastContext';
 import { EmptyState } from '../../components/ui';
 
 export function ExhibitionAnnouncementsPage() {
   const { exhibition, announcements, refreshExhibition } = useVisitorExhibition();
+  const { activeBroadcast, isPlaying, handleListen, handleMute } = useLiveBroadcast();
   const exhibitionId = exhibition?.id;
 
   useEffect(() => {
@@ -38,6 +40,67 @@ export function ExhibitionAnnouncementsPage() {
           Official updates and emergency notices for <strong>{exhibition.title}</strong>.
         </p>
       </div>
+
+      {/* Live Voice Broadcast Player Card */}
+      <section
+        className="rounded-[12px] p-5 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
+        style={{
+          borderColor: activeBroadcast ? '#111111' : '#D6D3CB',
+          backgroundColor: activeBroadcast ? '#FFF5F2' : '#FFFFFF',
+          boxShadow: activeBroadcast ? '3px 3px 0 0 #111111' : undefined,
+        }}
+      >
+        <div className="flex items-start gap-3">
+          <div
+            className="w-10 h-10 rounded-[10px] flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: activeBroadcast ? '#E9411B' : '#F4F3EE',
+              color: activeBroadcast ? '#FFFFFF' : '#57534E',
+            }}
+          >
+            <Radio size={18} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-[16px] font-extrabold text-[#111111] m-0">
+                Live Voice Broadcast
+              </h2>
+              {activeBroadcast ? (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#E9411B] text-white text-[10.5px] font-bold uppercase tracking-wider">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  Live Now
+                </span>
+              ) : (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F4F3EE] border border-[#D6D3CB] text-[#57534E] text-[10.5px] font-bold uppercase tracking-wider">
+                  Offline
+                </span>
+              )}
+            </div>
+            <p className="text-[13px] text-[#57534E] mt-1 mb-0">
+              {activeBroadcast
+                ? isPlaying
+                  ? `Playing live organizer audio for ${exhibition.title}.`
+                  : `Organizer voice broadcast is live for ${exhibition.title}. Tap Listen Live to hear it.`
+                : `No live voice broadcast is active for ${exhibition.title} right now.`}
+            </p>
+          </div>
+        </div>
+
+        {activeBroadcast && (
+          <button
+            type="button"
+            onClick={isPlaying ? handleMute : handleListen}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[8px] text-[13px] font-bold transition-colors cursor-pointer shrink-0 border-0"
+            style={{
+              backgroundColor: isPlaying ? '#111111' : '#E9411B',
+              color: '#FFFFFF',
+            }}
+          >
+            {isPlaying ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            <span>{isPlaying ? 'Mute Audio' : 'Listen Live'}</span>
+          </button>
+        )}
+      </section>
 
       {announcements.length === 0 ? (
         <EmptyState
