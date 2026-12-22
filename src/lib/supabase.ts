@@ -16,6 +16,25 @@ export const supabase = createClient(
   supabaseAnonKey || 'unconfigured-anon-key'
 );
 
+/**
+ * Ephemeral non-persisting client used when an Exhibition Admin creates a new
+ * staff account via auth.signUp fallback without overwriting their own session.
+ */
+export function createEphemeralAuthClient() {
+  return createClient(
+    supabaseUrl || 'https://unconfigured.supabase.co',
+    supabaseAnonKey || 'unconfigured-anon-key',
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: 'exnav-ephemeral-signup',
+      },
+    }
+  );
+}
+
 // ─── Database Types ───────────────────────────────────────────────────────────
 
 export interface Profile {

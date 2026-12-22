@@ -7,7 +7,6 @@ import {
   Store,
   Navigation2,
   Megaphone,
-  Users,
   LogOut,
   Menu,
   X,
@@ -90,7 +89,6 @@ const ADMIN_NAV_GROUPS: NavGroup[] = [
     section: 'Visitor Operations',
     exhibitionScoped: true,
     items: [
-      { to: '/visitors', icon: <Users size={17} />, label: 'Live Visitors', permission: 'visitors' },
       { to: '/emergency', icon: <PhoneCall size={17} />, label: 'Broadcast & Emergency', permission: 'announcements' },
     ],
   },

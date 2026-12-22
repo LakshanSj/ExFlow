@@ -1,7 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Search, Edit2, Trash2, Check, UserCheck, Plus, Eye, EyeOff } from 'lucide-react';
+import {
+  Search,
+  Edit2,
+  Trash2,
+  Check,
+  UserCheck,
+  Plus,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  Shield,
+} from 'lucide-react';
 import {
   supabase,
+  type ExhibitionMember,
   type ExhibitionPermission,
   type PermissionTemplateId,
   type Profile,
@@ -45,6 +59,9 @@ export function AdminUsersPage() {
   const [users, setUsers] = useState<Profile[]>([]);
   const [assignments, setAssignments] = useState<ExhibitionAssignmentsMap>({});
   const [staffRoleMap, setStaffRoleMap] = useState<StaffRoleMap>({});
+  const [exhibitionMembers, setExhibitionMembers] = useState<ExhibitionMember[]>([]);
+  const [viewMode, setViewMode] = useState<'grouped' | 'table'>('grouped');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -88,7 +105,7 @@ export function AdminUsersPage() {
 
   async function fetchUsers() {
     try {
-      const [profilesRes, assignmentsMap, rolesMap] = await Promise.all([
+      const [profilesRes, assignmentsMap, rolesMap, membersRes] = await Promise.all([
         supabase
           .from('profiles')
           .select('*')
@@ -96,20 +113,71 @@ export function AdminUsersPage() {
           .order('created_at', { ascending: false }),
         fetchExhibitionAssignments(),
         fetchStaffRoleMap(),
+        supabase.from('exhibition_members').select('*'),
       ]);
 
       if (profilesRes.error) throw profilesRes.error;
       const allProfiles = (profilesRes.data || []) as Profile[];
+      const membersList = (!membersRes.error && membersRes.data ? membersRes.data : []) as ExhibitionMember[];
+
+      // Merge exhibition_members (including staff created by Exhibition Admins) into
+      // assignmentsMap and rolesMap so Super Admin sees and manages every member.
+      const mergedAssignments: ExhibitionAssignmentsMap = { ...assignmentsMap };
+      const mergedRoles: StaffRoleMap = { ...rolesMap };
+
+      for (const m of membersList) {
+        const currentIds = new Set(mergedAssignments[m.user_id] || []);
+        currentIds.add(m.exhibition_id);
+        mergedAssignments[m.user_id] = Array.from(currentIds);
+
+        const existing = mergedRoles[m.user_id];
+        const perms = extractPermissionList(m.permissions);
+        const normalizedMemberRole: AdminAccountRole =
+          m.role === 'exhibition_admin' ? 'exhibition_admin' : 'staff';
+
+        if (!existing) {
+          mergedRoles[m.user_id] = {
+            staffRole: normalizedMemberRole,
+            exhibitionId: m.exhibition_id,
+            exhibitionIds: [m.exhibition_id],
+            permissions: perms,
+            perExhibition: {
+              [m.exhibition_id]: {
+                exhibitionId: m.exhibition_id,
+                role: normalizedMemberRole === 'exhibition_admin' ? 'exhibition_admin' : 'staff',
+                permissions: perms,
+              },
+            },
+          };
+        } else {
+          const exIds = new Set(existing.exhibitionIds || []);
+          exIds.add(m.exhibition_id);
+          mergedRoles[m.user_id] = {
+            ...existing,
+            exhibitionIds: Array.from(exIds),
+            perExhibition: {
+              ...(existing.perExhibition || {}),
+              [m.exhibition_id]: {
+                exhibitionId: m.exhibition_id,
+                role: normalizedMemberRole === 'exhibition_admin' ? 'exhibition_admin' : 'staff',
+                permissions: perms,
+              },
+            },
+          };
+        }
+      }
+
       const adminUsers = allProfiles.filter(
         (p) =>
           p.role === 'admin' ||
           p.role === 'store_admin' ||
-          Boolean(rolesMap[p.id]) ||
-          (assignmentsMap[p.id]?.length ?? 0) > 0
+          Boolean(mergedRoles[p.id]) ||
+          (mergedAssignments[p.id]?.length ?? 0) > 0
       );
       setUsers(adminUsers);
-      setAssignments(assignmentsMap);
-      setStaffRoleMap(rolesMap);
+      setAssignments(mergedAssignments);
+      setStaffRoleMap(mergedRoles);
+      setExhibitionMembers(membersList);
     } catch (err) {
       console.error('Error fetching users:', err);
     } finally {
@@ -258,14 +326,20 @@ export function AdminUsersPage() {
     }
   };
 
-  const handleOpenAdd = () => {
+  const handleOpenAdd = (presetExhibitionId?: string) => {
     setAddUsername('');
     setAddPassword('');
     setShowAddPassword(false);
     setAddName('');
     setAddPhone('');
-    setAddRole('exhibition_admin');
-    setAddExhibitionIds(exhibitions[0]?.id ? [exhibitions[0].id] : []);
+    setAddRole(presetExhibitionId ? 'staff' : 'exhibition_admin');
+    setAddExhibitionIds(
+      presetExhibitionId
+        ? [presetExhibitionId]
+        : exhibitions[0]?.id
+          ? [exhibitions[0].id]
+          : []
+    );
     setAddTemplate('content_manager');
     setAddPermissions(
       PERMISSION_TEMPLATES.find((t) => t.id === 'content_manager')?.permissions || ['overview', 'exhibitors', 'schedule', 'announcements']
@@ -472,7 +546,7 @@ export function AdminUsersPage() {
           </div>
           <button
             className="btn btn-primary"
-            onClick={handleOpenAdd}
+            onClick={() => handleOpenAdd()}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
           >
             <Plus size={16} />
@@ -483,7 +557,10 @@ export function AdminUsersPage() {
 
       {/* Table Toolbar */}
       <section className="data-table-wrap">
-        <div className="data-table-toolbar">
+        <div
+          className="data-table-toolbar"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}
+        >
           <div className="search-wrap" style={{ width: '100%', maxWidth: '340px' }}>
             <Search size={16} className="search-icon" />
             <input
@@ -496,14 +573,188 @@ export function AdminUsersPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
+
+          <div style={{ display: 'inline-flex', gap: '0.35rem' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewMode === 'grouped' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setViewMode('grouped')}
+            >
+              <Layers size={14} />
+              Exhibition Groups
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewMode === 'table' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setViewMode('table')}
+            >
+              All Users ({filteredUsers.length})
+            </button>
+          </div>
         </div>
 
-        <AdminTable
-          columns={columns}
-          rows={filteredUsers}
-          loading={loading}
-          emptyMessage="No admin or store admin accounts found."
-        />
+        {viewMode === 'table' ? (
+          <AdminTable
+            columns={columns}
+            rows={filteredUsers}
+            loading={loading}
+            emptyMessage="No admin or exhibition team accounts found."
+          />
+        ) : loading ? (
+          <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--admin-text-muted)', fontSize: '0.88rem' }}>
+            Loading user groups...
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', padding: '1rem' }}>
+            {(() => {
+              const globalAdmins = filteredUsers.filter((u) => {
+                const staffEntry = staffRoleMap[u.id];
+                const resolved = staffEntry
+                  ? normalizeAdminAccountRole(staffEntry.staffRole)
+                  : u.role === 'admin'
+                    ? 'admin'
+                    : 'exhibition_admin';
+                return resolved === 'admin';
+              });
+
+              const getUserExhibitionIds = (u: Profile): string[] => {
+                const staffEntry = staffRoleMap[u.id];
+                const ids = new Set<string>([
+                  ...(staffEntry?.exhibitionIds || []),
+                  ...(assignments[u.id] || []),
+                  ...exhibitionMembers.filter((m) => m.user_id === u.id).map((m) => m.exhibition_id),
+                ]);
+                return Array.from(ids);
+              };
+
+              const toggleGroupCollapse = (key: string) => {
+                setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+              };
+
+              return (
+                <>
+                  {/* Global Administrators Group */}
+                  <div
+                    style={{
+                      border: '1px solid #D6D3CB',
+                      borderRadius: '10px',
+                      background: '#FFFFFF',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      onClick={() => toggleGroupCollapse('__global_admins')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.85rem 1rem',
+                        background: '#FAF9F6',
+                        borderBottom: collapsedGroups['__global_admins'] ? 'none' : '1px solid #E5E7EB',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
+                        {collapsedGroups['__global_admins'] ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                        <Shield size={16} color="#E9411B" />
+                        <span style={{ fontWeight: 800, fontSize: '0.92rem' }}>Global Administrators</span>
+                        <span className="badge badge-admin">{globalAdmins.length}</span>
+                      </div>
+                    </div>
+                    {!collapsedGroups['__global_admins'] && (
+                      <AdminTable
+                        columns={columns}
+                        rows={globalAdmins}
+                        loading={false}
+                        emptyMessage="No global administrators match your search."
+                      />
+                    )}
+                  </div>
+
+                  {/* Per-Exhibition User Groups */}
+                  {exhibitions.map((ex) => {
+                    const groupUsers = filteredUsers.filter((u) => {
+                      const exIds = getUserExhibitionIds(u);
+                      return exIds.includes(ex.id);
+                    });
+                    if (searchQuery.trim() && groupUsers.length === 0) return null;
+                    const isCollapsed = Boolean(collapsedGroups[ex.id]) && !searchQuery.trim();
+                    const adminCount = groupUsers.filter((u) => {
+                      const memberRow = exhibitionMembers.find(
+                        (m) => m.user_id === u.id && m.exhibition_id === ex.id
+                      );
+                      const role = memberRow
+                        ? memberRow.role
+                        : normalizeAdminAccountRole(staffRoleMap[u.id]?.staffRole);
+                      return role === 'exhibition_admin';
+                    }).length;
+                    const staffCount = groupUsers.length - adminCount;
+
+                    return (
+                      <div
+                        key={ex.id}
+                        style={{
+                          border: '1px solid #D6D3CB',
+                          borderRadius: '10px',
+                          background: '#FFFFFF',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          onClick={() => toggleGroupCollapse(ex.id)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '0.6rem',
+                            padding: '0.85rem 1rem',
+                            background: '#FAF9F6',
+                            borderBottom: isCollapsed ? 'none' : '1px solid #E5E7EB',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                            {isCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                            <span style={{ fontWeight: 800, fontSize: '0.94rem', color: '#111111' }}>
+                              {ex.title}
+                            </span>
+                            <span className="badge badge-info">
+                              {groupUsers.length} {groupUsers.length === 1 ? 'member' : 'members'}
+                            </span>
+                            <span style={{ fontSize: '0.75rem', color: '#57534E' }}>
+                              {adminCount} Admin · {staffCount} Staff
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenAdd(ex.id);
+                            }}
+                            style={{ border: '1px solid #D6D3CB', background: '#fff' }}
+                          >
+                            <Plus size={12} />
+                            Add Member
+                          </button>
+                        </div>
+                        {!isCollapsed && (
+                          <AdminTable
+                            columns={columns}
+                            rows={groupUsers}
+                            loading={false}
+                            emptyMessage={`No Exhibition Admin or Staff accounts assigned to ${ex.title} yet.`}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </>
+              );
+            })()}
+          </div>
+        )}
       </section>
 
       {/* Edit Form Modal */}

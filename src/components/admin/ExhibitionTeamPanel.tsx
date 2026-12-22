@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Shield, Plus, Trash2, CheckCircle2, Edit2 } from 'lucide-react';
+import { Shield, Plus, Trash2, CheckCircle2, Edit2, UserPlus, Eye, EyeOff } from 'lucide-react';
 import {
   supabase,
+  createEphemeralAuthClient,
   type ExhibitionMember,
   type ExhibitionPermission,
   type ExhibitionRole,
@@ -40,6 +41,13 @@ export function ExhibitionTeamPanel() {
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [panelMode, setPanelMode] = useState<'create_staff' | 'assign_existing'>('create_staff');
+  const [newStaffUsername, setNewStaffUsername] = useState('');
+  const [newStaffPassword, setNewStaffPassword] = useState('');
+  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
+  const [newStaffName, setNewStaffName] = useState('');
+  const [newStaffPhone, setNewStaffPhone] = useState('');
+  const [creatingStaff, setCreatingStaff] = useState(false);
 
   const loadTeam = useCallback(async () => {
     if (!selectedExhibition) {
@@ -85,6 +93,109 @@ export function ExhibitionTeamPanel() {
 
   if (!selectedExhibition) return null;
 
+  const handleCreateStaffAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManageSelected) return;
+    setErrorMsg(null);
+
+    const cleanUsername = newStaffUsername.trim();
+    const cleanPassword = newStaffPassword.trim();
+    const cleanName = newStaffName.trim();
+    const cleanPhone = newStaffPhone.trim();
+
+    if (!cleanUsername) {
+      setErrorMsg('Username or email is required.');
+      return;
+    }
+    if (cleanPassword.length < 6) {
+      setErrorMsg('Password must be at least 6 characters.');
+      return;
+    }
+    if (!cleanName) {
+      setErrorMsg('Full Name is required.');
+      return;
+    }
+    if (permissions.length === 0) {
+      setErrorMsg('Please select at least one permission for this staff member.');
+      return;
+    }
+
+    setCreatingStaff(true);
+    try {
+      const { error: rpcError } = await supabase.rpc('create_exhibition_staff_user', {
+        exhibition_id_arg: selectedExhibition.id,
+        username_or_email: cleanUsername,
+        password_text: cleanPassword,
+        display_name_text: cleanName,
+        phone_text: cleanPhone,
+        permissions_arg: permissions,
+      });
+
+      if (rpcError) {
+        const msg = (rpcError.message || '').toLowerCase();
+        const isMissingRpc =
+          rpcError.code === '42883' ||
+          rpcError.code === 'PGRST202' ||
+          msg.includes('could not find the function') ||
+          msg.includes('does not exist');
+
+        if (!isMissingRpc) {
+          throw rpcError;
+        }
+
+        // Fallback when RPC migration is not yet applied: create auth user via
+        // non-persisting client so the Exhibition Admin's session stays intact.
+        const formattedEmail = cleanUsername.includes('@')
+          ? cleanUsername.toLowerCase()
+          : `${cleanUsername.toLowerCase()}@exnav.local`;
+        const ephemeral = createEphemeralAuthClient();
+        const { data: signUpData, error: signUpErr } = await ephemeral.auth.signUp({
+          email: formattedEmail,
+          password: cleanPassword,
+          options: {
+            data: { name: cleanName, is_anonymous: false },
+          },
+        });
+        if (signUpErr) throw signUpErr;
+        const createdUserId = signUpData.user?.id;
+        if (!createdUserId) {
+          throw new Error('Account creation did not return a user ID.');
+        }
+
+        const { error: memErr } = await supabase.from('exhibition_members').upsert(
+          {
+            exhibition_id: selectedExhibition.id,
+            user_id: createdUserId,
+            role: 'staff',
+            permissions,
+            status: 'active',
+          },
+          { onConflict: 'exhibition_id,user_id' }
+        );
+        if (memErr) throw memErr;
+      }
+
+      setNewStaffUsername('');
+      setNewStaffPassword('');
+      setNewStaffName('');
+      setNewStaffPhone('');
+      setShowNewStaffPassword(false);
+      setToast('New staff account created and assigned to this exhibition.');
+      setTimeout(() => setToast(null), 3500);
+      loadTeam();
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string')
+            ? (err as { message: string }).message
+            : 'Failed to create staff account.';
+      setErrorMsg(msg);
+    } finally {
+      setCreatingStaff(false);
+    }
+  };
+
   const handleAssignMember = async () => {
     if (!selectedUserId || !canManageSelected) return;
     setErrorMsg(null);
@@ -115,6 +226,7 @@ export function ExhibitionTeamPanel() {
   const handleEditMember = (m: MemberWithProfile) => {
     const normalizedRole = normalizeExhibitionRole(m.role);
     const perms = extractPermissionList(m.permissions);
+    setPanelMode('assign_existing');
     setSelectedUserId(m.user_id);
     setRole(normalizedRole);
     setPermissions(perms.length > 0 ? perms : ['overview']);
@@ -184,84 +296,234 @@ export function ExhibitionTeamPanel() {
 
       {canManageSelected && (
         <div style={{ padding: '0.9rem', borderRadius: '8px', background: '#FAF9F6', border: '1px solid #D6D3CB', marginBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1.4fr) minmax(160px, 0.9fr) auto', gap: '0.6rem', alignItems: 'center' }}>
-            <select
-              className="admin-input"
-              value={selectedUserId}
-              onChange={(e) => setSelectedUserId(e.target.value)}
-              aria-label="Select user for exhibition team"
-            >
-              <option value="">-- Select registered user --</option>
-              {allProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name || 'Unnamed'} ({p.email || p.id.slice(0, 8)})
-                </option>
-              ))}
-            </select>
-
-            <select
-              className="admin-input"
-              value={role}
-              onChange={(e) => setRole(e.target.value as ExhibitionRole)}
-              aria-label="Select exhibition role"
-            >
-              <option value="staff">Exhibition Staff</option>
-              <option value="exhibition_admin">Exhibition Admin</option>
-            </select>
-
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', borderBottom: '1px solid #E5E7EB', paddingBottom: '0.6rem' }}>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleAssignMember}
-              disabled={!selectedUserId}
+              className={`btn btn-xs ${panelMode === 'create_staff' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => {
+                setPanelMode('create_staff');
+                setRole('staff');
+                setErrorMsg(null);
+              }}
             >
-              <Plus size={14} />
-              Save Member
+              <UserPlus size={13} />
+              Create New Staff Account
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${panelMode === 'assign_existing' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => {
+                setPanelMode('assign_existing');
+                setErrorMsg(null);
+              }}
+            >
+              <Plus size={13} />
+              Assign Existing User
             </button>
           </div>
 
-          {role === 'staff' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E' }}>
-                  Permission Template:
-                </span>
-                <select
-                  className="admin-input"
-                  style={{ maxWidth: '340px', padding: '0.35rem 0.6rem', fontSize: '0.8rem' }}
-                  value={templateId}
-                  onChange={(e) => handleTemplateChange(e.target.value as PermissionTemplateId)}
-                  aria-label="Select staff permission template"
-                >
-                  {PERMISSION_TEMPLATES.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name} — {tpl.description}
-                    </option>
-                  ))}
-                  <option value="custom">Custom — Individually configured permissions</option>
-                </select>
+          {panelMode === 'create_staff' ? (
+            <form onSubmit={handleCreateStaffAccount} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '0.6rem' }}>
+                <div>
+                  <label className="admin-label" style={{ fontSize: '0.72rem' }}>Username or Email *</label>
+                  <input
+                    type="text"
+                    className="admin-input"
+                    placeholder="e.g. staff1 or staff@example.com"
+                    value={newStaffUsername}
+                    onChange={(e) => setNewStaffUsername(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="admin-label" style={{ fontSize: '0.72rem' }}>Password *</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showNewStaffPassword ? 'text' : 'password'}
+                      className="admin-input"
+                      placeholder="Min. 6 characters"
+                      value={newStaffPassword}
+                      onChange={(e) => setNewStaffPassword(e.target.value)}
+                      required
+                      minLength={6}
+                      style={{ paddingRight: '2.2rem' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewStaffPassword((prev) => !prev)}
+                      aria-label={showNewStaffPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        position: 'absolute',
+                        right: '0.5rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        color: 'var(--admin-text-muted)',
+                        cursor: 'pointer',
+                        padding: '0.2rem',
+                        display: 'inline-flex',
+                      }}
+                    >
+                      {showNewStaffPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="admin-label" style={{ fontSize: '0.72rem' }}>Full Name *</label>
+                  <input
+                    type="text"
+                    className="admin-input"
+                    placeholder="e.g. John Doe"
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="admin-label" style={{ fontSize: '0.72rem' }}>Phone Number</label>
+                  <input
+                    type="tel"
+                    className="admin-input"
+                    placeholder="e.g. +94712345678"
+                    value={newStaffPhone}
+                    onChange={(e) => setNewStaffPhone(e.target.value)}
+                  />
+                </div>
               </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-                <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E', marginRight: '0.25rem' }}>
-                  Staff Permissions:
-                </span>
-                {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
-                  const active = permissions.includes(perm);
-                  return (
-                    <button
-                      key={perm}
-                      type="button"
-                      onClick={() => togglePerm(perm)}
-                      className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
-                      title={PERMISSION_GROUP_META[perm].description}
-                    >
-                      {PERMISSION_GROUP_META[perm].label}
-                    </button>
-                  );
-                })}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E' }}>
+                    Permission Template:
+                  </span>
+                  <select
+                    className="admin-input"
+                    style={{ maxWidth: '340px', padding: '0.35rem 0.6rem', fontSize: '0.8rem' }}
+                    value={templateId}
+                    onChange={(e) => handleTemplateChange(e.target.value as PermissionTemplateId)}
+                    aria-label="Select staff permission template"
+                  >
+                    {PERMISSION_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name} — {tpl.description}
+                      </option>
+                    ))}
+                    <option value="custom">Custom — Individually configured permissions</option>
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E', marginRight: '0.25rem' }}>
+                    Staff Permissions:
+                  </span>
+                  {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
+                    const active = permissions.includes(perm);
+                    return (
+                      <button
+                        key={perm}
+                        type="button"
+                        onClick={() => togglePerm(perm)}
+                        className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                        title={PERMISSION_GROUP_META[perm].description}
+                      >
+                        {PERMISSION_GROUP_META[perm].label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={creatingStaff}>
+                  <UserPlus size={14} />
+                  {creatingStaff ? 'Creating Staff...' : 'Create & Assign Staff'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1.4fr) minmax(160px, 0.9fr) auto', gap: '0.6rem', alignItems: 'center' }}>
+                <select
+                  className="admin-input"
+                  value={selectedUserId}
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  aria-label="Select user for exhibition team"
+                >
+                  <option value="">-- Select registered user --</option>
+                  {allProfiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name || 'Unnamed'} ({p.email || p.id.slice(0, 8)})
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  className="admin-input"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as ExhibitionRole)}
+                  aria-label="Select exhibition role"
+                >
+                  <option value="staff">Exhibition Staff</option>
+                  <option value="exhibition_admin">Exhibition Admin</option>
+                </select>
+
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleAssignMember}
+                  disabled={!selectedUserId}
+                >
+                  <Plus size={14} />
+                  Save Member
+                </button>
+              </div>
+
+              {role === 'staff' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E' }}>
+                      Permission Template:
+                    </span>
+                    <select
+                      className="admin-input"
+                      style={{ maxWidth: '340px', padding: '0.35rem 0.6rem', fontSize: '0.8rem' }}
+                      value={templateId}
+                      onChange={(e) => handleTemplateChange(e.target.value as PermissionTemplateId)}
+                      aria-label="Select staff permission template"
+                    >
+                      {PERMISSION_TEMPLATES.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name} — {tpl.description}
+                        </option>
+                      ))}
+                      <option value="custom">Custom — Individually configured permissions</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#57534E', marginRight: '0.25rem' }}>
+                      Staff Permissions:
+                    </span>
+                    {ALL_EXHIBITION_PERMISSIONS.map((perm) => {
+                      const active = permissions.includes(perm);
+                      return (
+                        <button
+                          key={perm}
+                          type="button"
+                          onClick={() => togglePerm(perm)}
+                          className={active ? 'btn btn-primary btn-xs' : 'btn btn-ghost btn-xs'}
+                          title={PERMISSION_GROUP_META[perm].description}
+                        >
+                          {PERMISSION_GROUP_META[perm].label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

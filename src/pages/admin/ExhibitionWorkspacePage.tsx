@@ -993,6 +993,134 @@ export function ExhibitionWorkspacePage({ section }: ExhibitionWorkspacePageProp
               </div>
             </section>
 
+            {/* General, Identity & Public Link */}
+            <section className="admin-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <h2 style={{ margin: '0 0 0.25rem', fontSize: '1rem', fontWeight: 800 }}>General &amp; Public Identity</h2>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>
+                  Core exhibition title, visitor description, brand accent color, and public access link.
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem' }}>
+                <div>
+                  <label className="admin-label">Exhibition Name *</label>
+                  <input
+                    className="admin-input"
+                    value={title}
+                    disabled={!canManageSelected}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Exhibition title"
+                  />
+                </div>
+                <div>
+                  <label className="admin-label">Brand Accent Color</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <input
+                      type="color"
+                      value={brandColor}
+                      disabled={!canManageSelected}
+                      onChange={(e) => setBrandColor(e.target.value)}
+                      style={{ width: 42, height: 38, padding: 2, borderRadius: 6, border: '1px solid #D6D3CB', background: '#fff', cursor: canManageSelected ? 'pointer' : 'not-allowed' }}
+                    />
+                    <input
+                      className="admin-input"
+                      value={brandColor}
+                      disabled={!canManageSelected}
+                      onChange={(e) => setBrandColor(e.target.value)}
+                      placeholder="#E9411B"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="admin-label">Description</label>
+                <textarea
+                  className="admin-input"
+                  rows={3}
+                  value={description}
+                  disabled={!canManageSelected}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe this exhibition for visitors..."
+                />
+              </div>
+
+              {selectedExhibition && (
+                <div>
+                  <label className="admin-label">Public Visitor URL</label>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      className="admin-input"
+                      readOnly
+                      value={getCanonicalExhibitionUrl(selectedExhibition)}
+                      style={{ flex: 1, minWidth: '220px', fontFamily: 'monospace', fontSize: '0.8rem', background: '#FAF9F6' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(getCanonicalExhibitionUrl(selectedExhibition));
+                        setCopiedUrl(true);
+                        setTimeout(() => setCopiedUrl(false), 2000);
+                      }}
+                    >
+                      {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
+                      {copiedUrl ? 'Copied' : 'Copy'}
+                    </button>
+                    <Link
+                      to={getExhibitionPublicPath(selectedExhibition)}
+                      target="_blank"
+                      className="btn btn-ghost btn-sm"
+                    >
+                      <ExternalLink size={14} />
+                      Open
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Schedule Window & Contact Info */}
+            <section className="admin-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <h2 style={{ margin: '0 0 0.25rem', fontSize: '1rem', fontWeight: 800 }}>Schedule Window &amp; Contact Info</h2>
+                <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--admin-text-muted)' }}>
+                  Exhibition dates, daily opening hours, and organizer contact details displayed to visitors.
+                </p>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.75rem' }}>
+                <div>
+                  <label className="admin-label">Start Date</label>
+                  <input type="date" className="admin-input" value={startDate} disabled={!canManageSelected} onChange={(e) => setStartDate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="admin-label">End Date</label>
+                  <input type="date" className="admin-input" value={endDate} disabled={!canManageSelected} onChange={(e) => setEndDate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="admin-label">Opening Time</label>
+                  <input type="time" className="admin-input" value={openingTime} disabled={!canManageSelected} onChange={(e) => setOpeningTime(e.target.value)} />
+                </div>
+                <div>
+                  <label className="admin-label">Closing Time</label>
+                  <input type="time" className="admin-input" value={closingTime} disabled={!canManageSelected} onChange={(e) => setClosingTime(e.target.value)} />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+                <div>
+                  <label className="admin-label">Contact Email</label>
+                  <input type="email" className="admin-input" value={contactEmail} disabled={!canManageSelected} onChange={(e) => setContactEmail(e.target.value)} placeholder="organizer@example.com" />
+                </div>
+                <div>
+                  <label className="admin-label">Contact Phone</label>
+                  <input type="tel" className="admin-input" value={contactPhone} disabled={!canManageSelected} onChange={(e) => setContactPhone(e.target.value)} placeholder="+94 11 265 0301" />
+                </div>
+              </div>
+            </section>
+
             {/* Venue & Floor Association */}
             <section className="admin-card" style={{ padding: '1.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
