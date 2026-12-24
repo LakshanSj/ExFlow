@@ -1139,6 +1139,8 @@ export function AdminNodesPage() {
           persistedNodes={nodes}
           persistedEdges={edges}
           stores={stores}
+          exhibitionId={selectedExhibitionId}
+          venueId={selectedExhibition?.venue_id ?? null}
           onSaved={loadAllData}
           onOpenKmlImport={() => setIsKmlImportModalOpen(true)}
           onOpenQrCode={(target) => {

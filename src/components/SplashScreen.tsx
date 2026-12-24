@@ -34,6 +34,17 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 }) => {
   const [isVisible, setIsVisible] = useState(() => {
     try {
+      if (typeof window !== 'undefined') {
+        const p = window.location.pathname;
+        if (
+          p.startsWith('/exhibitions/') ||
+          p.startsWith('/e/') ||
+          p.startsWith('/map') ||
+          p.startsWith('/preview')
+        ) {
+          return false;
+        }
+      }
       return sessionStorage.getItem('invex_splash_shown') !== 'true';
     } catch {
       return true;

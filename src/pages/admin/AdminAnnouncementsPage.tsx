@@ -25,11 +25,13 @@ export function AdminAnnouncementsPage() {
   const [broadcastingLoading, setBroadcastingLoading] = useState(false);
 
   const fetchAnnouncements = useCallback(async () => {
+    // Immediately clear stale state when switching exhibitions
+    setBroadcastId(null);
+    setIsLive(false);
+    setYoutubeUrl('');
+    setAnnouncements([]);
+
     if (!selectedExhibitionId) {
-      setBroadcastId(null);
-      setIsLive(false);
-      setYoutubeUrl('');
-      setAnnouncements([]);
       setLoading(false);
       return;
     }
@@ -83,34 +85,37 @@ export function AdminAnnouncementsPage() {
   }
 
   const handleToggleBroadcast = async () => {
-    if (!user) return;
+    if (!user || !selectedExhibitionId) {
+      if (!selectedExhibitionId) {
+        alert('Please select an exhibition before toggling live broadcast.');
+      }
+      return;
+    }
     setBroadcastingLoading(true);
     try {
       if (isLive) {
-        // Stop broadcast
-        if (broadcastId) {
-          const { error } = await supabase
-            .from('announcements')
-            .update({ is_active: false, updated_at: new Date().toISOString() })
-            .eq('id', broadcastId);
-          if (error) throw error;
-          setIsLive(false);
+        // Stop ALL active broadcast rows strictly for this exhibition
+        const { error } = await supabase
+          .from('announcements')
+          .update({ is_active: false, updated_at: new Date().toISOString() })
+          .eq('exhibition_id', selectedExhibitionId)
+          .eq('type', 'broadcast')
+          .eq('is_active', true);
+        if (error) throw error;
+        setIsLive(false);
 
-          if (selectedExhibitionId) {
-            const ch = supabase.channel(`live-broadcast-public-feed:${selectedExhibitionId}`);
-            ch.subscribe((status) => {
-              if (status === 'SUBSCRIBED') {
-                ch.send({
-                  type: 'broadcast',
-                  event: 'broadcast_stopped',
-                  payload: { exhibitionId: selectedExhibitionId, broadcastId },
-                }).finally(() => {
-                  supabase.removeChannel(ch);
-                });
-              }
+        const ch = supabase.channel(`live-broadcast-public-feed:${selectedExhibitionId}`);
+        ch.subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            ch.send({
+              type: 'broadcast',
+              event: 'broadcast_stopped',
+              payload: { exhibitionId: selectedExhibitionId, broadcastId },
+            }).finally(() => {
+              supabase.removeChannel(ch);
             });
           }
-        }
+        });
       } else {
         // Start broadcast
         const ytId = extractYoutubeId(youtubeUrl);
@@ -125,16 +130,17 @@ export function AdminAnnouncementsPage() {
           type: 'broadcast',
           is_active: true,
           created_by: user.id,
-          exhibition_id: selectedExhibitionId || null,
+          exhibition_id: selectedExhibitionId,
         };
 
         let savedBroadcast: Record<string, unknown> | null = null;
         if (broadcastId) {
-          // Update existing
+          // Update existing strictly scoped to this exhibition
           const { data, error } = await supabase
             .from('announcements')
             .update({ ...payload, updated_at: new Date().toISOString() })
             .eq('id', broadcastId)
+            .eq('exhibition_id', selectedExhibitionId)
             .select()
             .single();
           if (error) throw error;
@@ -154,7 +160,7 @@ export function AdminAnnouncementsPage() {
         }
         setIsLive(true);
 
-        if (selectedExhibitionId && savedBroadcast) {
+        if (savedBroadcast) {
           const ch = supabase.channel(`live-broadcast-public-feed:${selectedExhibitionId}`);
           ch.subscribe((status) => {
             if (status === 'SUBSCRIBED') {

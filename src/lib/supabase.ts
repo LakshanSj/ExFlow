@@ -208,6 +208,9 @@ export interface Store {
   exhibition_id: string | null;
   floor: string | null;
   block_node_id?: string | null;  // Direct link to navigation_node (block) this store belongs to
+  floor_id?: string | null;
+  x_meters?: number | null;
+  y_meters?: number | null;
   opening_time: string | null;  // HH:MM:SS
   closing_time: string | null;
   latitude: number | null;
@@ -259,7 +262,150 @@ export interface Announcement {
   updated_at: string;
 }
 
-export type NodeType = 'path' | 'entrance' | 'poi' | 'store' | 'emergency';
+export type NodeType =
+  | 'path'
+  | 'entrance'
+  | 'poi'
+  | 'store'
+  | 'emergency'
+  | 'stairs'
+  | 'elevator'
+  | 'escalator'
+  | 'qr_anchor';
+
+export type EdgeTransitionType = 'walk' | 'stairs' | 'elevator' | 'escalator';
+
+export type FloorAssetType = 'png' | 'jpg' | 'jpeg' | 'svg' | 'pdf' | 'dxf' | 'dwg' | 'none';
+
+export type IndoorFeatureType =
+  | 'wall'
+  | 'room'
+  | 'booth'
+  | 'corridor'
+  | 'zone'
+  | 'facility'
+  | 'entrance'
+  | 'exit'
+  | 'emergency'
+  | 'stairs'
+  | 'elevator'
+  | 'escalator'
+  | 'label';
+
+export type MapVersionStatus = 'draft' | 'published' | 'archived';
+
+export type FloorConnectorType = 'stairs' | 'elevator' | 'escalator' | 'ramp';
+
+export interface MapVersion {
+  id: string;
+  venue_id: string;
+  exhibition_id: string | null;
+  version_number: number;
+  status: MapVersionStatus;
+  notes: string | null;
+  published_at: string | null;
+  published_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FloorPlanAsset {
+  id: string;
+  organization_id: string | null;
+  venue_id: string;
+  building_id: string;
+  floor_id: string;
+  map_version_id: string | null;
+  file_format: Exclude<FloorAssetType, 'none'>;
+  original_storage_path: string;
+  rendered_url: string | null;
+  pixel_width: number | null;
+  pixel_height: number | null;
+  file_size_bytes: number | null;
+  checksum_sha256: string | null;
+  processing_status: 'pending' | 'processing' | 'ready' | 'failed';
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FloorConnector {
+  id: string;
+  venue_id: string;
+  exhibition_id: string | null;
+  from_floor_id: string;
+  to_floor_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  connector_type: FloorConnectorType;
+  is_accessible: boolean;
+  is_bidirectional: boolean;
+  is_active: boolean;
+  travel_time_seconds: number;
+  floor_penalty_meters: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IndoorGraphBundle {
+  buildings: VenueBuildingRecord[];
+  floors: VenueFloor[];
+  features: IndoorFeature[];
+  connectors: FloorConnector[];
+  nodes: NavigationNode[];
+  edges: NavigationEdge[];
+}
+
+export interface VenueBuildingRecord {
+  id: string;
+  venue_id: string;
+  organization_id?: string | null;
+  name: string;
+  code: string | null;
+  center_lat: number | null;
+  center_lng: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VenueFloor {
+  id: string;
+  building_id: string;
+  exhibition_id: string | null;
+  label: string;
+  level_index: number;
+  asset_url: string | null;
+  asset_type: FloorAssetType;
+  width_meters: number;
+  height_meters: number;
+  origin_lat: number | null;
+  origin_lng: number | null;
+  rotation_deg: number;
+  bounds_geojson: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IndoorFeature {
+  id: string;
+  floor_id: string;
+  exhibition_id: string | null;
+  feature_type: IndoorFeatureType;
+  label: string | null;
+  geometry_meters: {
+    type: 'polyline' | 'polygon' | 'rect' | 'point';
+    points: Array<{ x: number; y: number }>;
+  };
+  style: {
+    stroke?: string;
+    fill?: string;
+    strokeWidth?: number;
+    opacity?: number;
+  } | null;
+  store_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface NavigationNode {
   id: string;
@@ -267,6 +413,10 @@ export interface NavigationNode {
   latitude: number;
   longitude: number;
   floor: string | null;
+  floor_id?: string | null;
+  x_meters?: number | null;
+  y_meters?: number | null;
+  is_accessible?: boolean;
   type: NodeType;
   store_id: string | null;
   venue_id?: string | null;
@@ -280,6 +430,10 @@ export interface NavigationEdge {
   to_node_id: string;
   distance: number;
   is_bidirectional: boolean;
+  is_accessible?: boolean;
+  is_blocked?: boolean;
+  transition_type?: EdgeTransitionType | null;
+  floor_penalty_meters?: number;
   created_at: string;
   // Joined
   from_node?: Pick<NavigationNode, 'id' | 'label'> | null;

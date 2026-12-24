@@ -361,3 +361,61 @@ div.visitor-shell .search-tabs {
     right: 60px !important;
   }
 }
+
+/* ── Preview Prototype Safe-Area & Editorial Hairline Helpers ─────────────── */
+.exnav-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.exnav-preview-shell {
+  min-height: 100vh;
+  background-color: var(--exnav-bg);
+  color: var(--exnav-ink);
+  font-family: var(--exnav-font-sans);
+  padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .exnav-preview-shell {
+    padding-bottom: 0;
+  }
+}
+
+.exnav-preview-shell :focus-visible {
+  outline: 2px solid var(--exnav-ink);
+  outline-offset: 2px;
+}
+
+.exnav-hairline-b {
+  border-bottom: 1px solid var(--exnav-hairline);
+}
+
+.exnav-hairline-t {
+  border-top: 1px solid var(--exnav-hairline);
+}
+
+/* Keep map controls visible above BottomSheet + 64px mobile nav on phone viewports */
+@media (max-width: 1023px) {
+  .exnav-mobile-map-frame .exnav-map-controls-overlay {
+    bottom: calc(198px + env(safe-area-inset-bottom, 0px)) !important;
+    right: 12px !important;
+  }
+
+  .exnav-mobile-map-frame .exnav-map-controls-overlay button {
+    width: 40px !important;
+    height: 40px !important;
+    border-radius: 10px !important;
+  }
+
+  .exnav-mobile-map-frame .exnav-map-controls-overlay .exnav-map-fullscreen-btn {
+    display: none !important;
+  }
+
+  .exnav-mobile-map-frame .map-zoom-badge {
+    display: none !important;
+  }
+
+  .exnav-mobile-map-frame .leaflet-bottom.leaflet-left {
+    bottom: calc(198px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}

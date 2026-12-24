@@ -34,12 +34,20 @@ import {
   type Store as StoreType,
   type NavigationNode,
   type NavigationEdge,
+  type VenueFloor,
+  type IndoorFeature,
+  type FloorConnector,
 } from '../lib/supabase';
 import { MapView } from '../components/MapView';
+import { FloorSwitcherControl } from '../components/map/FloorSwitcherControl';
+import { MapLegendControl } from '../components/map/MapLegendControl';
+import { classifyPositionUncertainty } from '../engine/positioning/types';
+import { fetchVenueFloorsForExhibition, fetchIndoorFeatures, fetchFloorConnectors } from '../services/indoorMapService';
 import { loadVenueSnapshot, saveVenueSnapshot } from '../services/offlineStore';
 import { getVenueStoreLocation, loadActiveVenueConfig } from '../config/venueConfig';
 import {
   calculateShortestPathBetweenCoordinates,
+  generateTurnInstructions,
   getDistance,
   getHeading,
   getAllEntrancePoints,
@@ -191,6 +199,7 @@ function LiveAudioMobileButton() {
 export interface ScopedExhibitionMapProps {
   exhibitionId: string;
   exhibitionTitle: string;
+  basePath?: string;
   stores: StoreType[];
   nodes: NavigationNode[];
   edges: NavigationEdge[];
@@ -222,6 +231,10 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
   const [stores, setStores] = useState<StoreType[]>([]);
   const [nodes, setNodes] = useState<NavigationNode[]>([]);
   const [edges, setEdges] = useState<NavigationEdge[]>([]);
+  const [venueFloors, setVenueFloors] = useState<VenueFloor[]>([]);
+  const [activeFloorPlan, setActiveFloorPlan] = useState<VenueFloor | null>(null);
+  const [indoorFeatures, setIndoorFeatures] = useState<IndoorFeature[]>([]);
+  const [floorConnectors, setFloorConnectors] = useState<FloorConnector[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Geolocation tracking state
@@ -263,6 +276,11 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
   const [selectedDestinationStoreId, setSelectedDestinationStoreId] = useState('');
   const [selectedDestinationNodeId, setSelectedDestinationNodeId] = useState('');
   const [calculatedRoute, setCalculatedRoute] = useState<NavigationNode[]>([]);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [accessibleOnly, setAccessibleOnly] = useState(false);
+  const [voiceGuidanceEnabled, setVoiceGuidanceEnabled] = useState(false);
+  const [indoorMode, setIndoorMode] = useState(true);
+  const lastSpokenStepRef = useRef<string>('');
   const [totalDistance, setTotalDistance] = useState(0); // in meters
   const [, setGuideSteps] = useState<string[]>([]);
   const [navigationActive, setNavigationActive] = useState(false);
@@ -469,6 +487,32 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
     };
 
   }, [profile?.role, scopedExhibition?.exhibitionId, scopedExhibition?.stores.length, scopedExhibition?.nodes.length]);
+
+  // Load calibrated venue floors, connectors, and indoor vector geometry
+  useEffect(() => {
+    const exId = scopedExhibition?.exhibitionId ?? null;
+    if (!exId) {
+      setVenueFloors([]);
+      setActiveFloorPlan(null);
+      setFloorConnectors([]);
+      return;
+    }
+    fetchVenueFloorsForExhibition(exId).then((floors) => {
+      setVenueFloors(floors);
+      setActiveFloorPlan((prev) => (prev && floors.some((f) => f.id === prev.id) ? prev : floors[0] ?? null));
+    });
+    fetchFloorConnectors(null, exId).then(setFloorConnectors);
+  }, [scopedExhibition?.exhibitionId]);
+
+  useEffect(() => {
+    if (!activeFloorPlan) {
+      setIndoorFeatures([]);
+      return;
+    }
+    fetchIndoorFeatures(activeFloorPlan.id, scopedExhibition?.exhibitionId ?? null).then(
+      setIndoorFeatures
+    );
+  }, [activeFloorPlan, scopedExhibition?.exhibitionId]);
 
   async function loadNavigationResources() {
     try {
@@ -1806,7 +1850,8 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
           nodes,
           edges,
           entranceNodeHasEdges ? closestEntrance?.id : null,
-          explicitDestNodeId
+          explicitDestNodeId,
+          { accessibleOnly, connectors: floorConnectors }
         );
 
         if (graphPath.length <= 1) {
@@ -1816,7 +1861,10 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             targetLat,
             targetLng,
             nodes,
-            edges
+            edges,
+            null,
+            null,
+            { accessibleOnly, connectors: floorConnectors }
           );
         }
       } else {
@@ -1839,7 +1887,8 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
           nodes,
           edges,
           effectiveStartNodeId,
-          explicitDestNodeId
+          explicitDestNodeId,
+          { accessibleOnly, connectors: floorConnectors }
         );
 
         // If constrained routing yielded empty or a single trivial node while target is separated, retry with pure coordinate snapping
@@ -1851,7 +1900,10 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             targetLat,
             targetLng,
             nodes,
-            edges
+            edges,
+            null,
+            null,
+            { accessibleOnly, connectors: floorConnectors }
           );
         }
       }
@@ -1976,11 +2028,28 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
         }
       } else {
         // Last-resort fallback: attempt pure coordinate snapping without node constraints
-        const retryPath = calculateShortestPathBetweenCoordinates(startLat, startLng, targetLat, targetLng, nodes, edges);
+        const retryPath = calculateShortestPathBetweenCoordinates(
+          startLat,
+          startLng,
+          targetLat,
+          targetLng,
+          nodes,
+          edges,
+          null,
+          null,
+          { accessibleOnly, connectors: floorConnectors }
+        );
         if (retryPath && retryPath.length > 0) {
           finalRoute.push(userStartVirtualNode, ...retryPath, destEndVirtualNode);
         } else {
-          finalRoute.push(userStartVirtualNode, destEndVirtualNode);
+          setRouteError(
+            accessibleOnly
+              ? 'No wheelchair-accessible route connects these locations. Try disabling Accessible-Only mode.'
+              : 'No walkable indoor route connects these locations.'
+          );
+          setCalculatedRoute([]);
+          setNavigationActive(false);
+          return;
         }
       }
     }
@@ -2005,6 +2074,7 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
       }
     }
 
+    setRouteError(null);
     setOutdoorSegmentCount(newOutdoorSegmentCount);
     setCalculatedRoute(adaptiveRoute);
     setNavigationActive(true);
@@ -2020,16 +2090,27 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
         steps.push(`🏫 Enter through ${entranceLabel}`);
 
         const indoorNodesSlice = adaptiveRoute.slice(newOutdoorSegmentCount);
-        for (let i = 0; i < indoorNodesSlice.length - 1; i++) {
-          const from = indoorNodesSlice[i];
-          const to = indoorNodesSlice[i + 1];
-          const segDist = getDistance(from.latitude, from.longitude, to.latitude, to.longitude);
-          if (segDist > 1) {
-            const heading = getHeading(from.latitude, from.longitude, to.latitude, to.longitude);
-            steps.push(`Head ${heading} towards ${to.label} (${Math.round(segDist)}m)`);
+        const indoorTurns = generateTurnInstructions(indoorNodesSlice, edges);
+        if (indoorTurns.length > 0) {
+          steps.push(...indoorTurns.map((t) => t.text));
+          if (
+            voiceGuidanceEnabled &&
+            typeof window !== 'undefined' &&
+            'speechSynthesis' in window &&
+            indoorTurns[0].text !== lastSpokenStepRef.current
+          ) {
+            lastSpokenStepRef.current = indoorTurns[0].text;
+            try {
+              window.speechSynthesis.cancel();
+              window.speechSynthesis.speak(new SpeechSynthesisUtterance(indoorTurns[0].text));
+              navigator.vibrate?.(40);
+            } catch {
+              // Ignore speech synthesis errors on restricted mobile browsers
+            }
           }
+        } else {
+          steps.push(`Arrive at ${targetLabel}`);
         }
-        steps.push(`Arrive at ${targetLabel}`);
 
         distanceMeters = osrmTotalDistance ?? 0;
         for (let i = newOutdoorSegmentCount; i < adaptiveRoute.length - 1; i++) {
@@ -2335,6 +2416,213 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
 
         {/* Full Screen Map Canvas Container */}
         <div style={{ flex: 1, width: '100%', height: '100%', position: 'relative' }}>
+          {routeError && (
+            <div
+              role="alert"
+              style={{
+                position: 'absolute',
+                top: 16,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 1050,
+                background: '#111111',
+                color: '#ffffff',
+                border: '1px solid #E83E18',
+                borderRadius: 12,
+                padding: '0.55rem 0.9rem',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.6rem',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.28)',
+                maxWidth: '90vw',
+              }}
+            >
+              <span>{routeError}</span>
+              <button
+                type="button"
+                onClick={() => setRouteError(null)}
+                style={{ background: 'transparent', border: 'none', color: '#E83E18', cursor: 'pointer', fontWeight: 700 }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAccessibleOnly((v) => !v)}
+            title="Toggle wheelchair-accessible routing (elevators & ramps only)"
+            style={{
+              position: 'absolute',
+              bottom: 185,
+              right: 12,
+              zIndex: 1000,
+              background: accessibleOnly ? '#0D9488' : '#ffffff',
+              color: accessibleOnly ? '#ffffff' : '#111111',
+              border: '1px solid rgba(17,17,17,0.18)',
+              borderRadius: 10,
+              padding: '0.4rem 0.65rem',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+              cursor: 'pointer',
+            }}
+          >
+            ♿ {accessibleOnly ? 'Accessible ON' : 'Accessible'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceGuidanceEnabled((v) => {
+                if (v && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                return !v;
+              });
+            }}
+            title="Toggle spoken turn-by-turn & haptic guidance"
+            style={{
+              position: 'absolute',
+              bottom: 222,
+              right: 12,
+              zIndex: 1000,
+              background: voiceGuidanceEnabled ? '#E83E18' : '#ffffff',
+              color: voiceGuidanceEnabled ? '#ffffff' : '#111111',
+              border: '1px solid rgba(17,17,17,0.18)',
+              borderRadius: 10,
+              padding: '0.4rem 0.65rem',
+              fontSize: '0.72rem',
+              fontWeight: 700,
+              boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+              cursor: 'pointer',
+            }}
+          >
+            {voiceGuidanceEnabled ? '🔊 Voice ON' : '🔇 Voice'}
+          </button>
+
+          <FloorSwitcherControl
+            floors={venueFloors}
+            activeFloorId={activeFloorPlan?.id ?? null}
+            onSelectFloor={setActiveFloorPlan}
+          />
+
+          <MapLegendControl />
+
+          {(() => {
+            const source = calibratedLocation
+              ? 'qr_checkpoint'
+              : mockMode
+              ? 'manual'
+              : 'gps';
+            const uncertainty = classifyPositionUncertainty(gpsAccuracy, source);
+            if (!uncertainty.showWarning || dismissedLowGps) return null;
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 170,
+                  left: 12,
+                  zIndex: 1000,
+                  maxWidth: 260,
+                  background: '#111111',
+                  color: '#ffffff',
+                  border: '1px solid #D97706',
+                  borderRadius: 10,
+                  padding: '0.45rem 0.65rem',
+                  fontSize: '0.7rem',
+                  lineHeight: 1.35,
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                }}
+              >
+                {uncertainty.message}
+              </div>
+            );
+          })()}
+
+          {activeFloorPlan && (
+            <button
+              type="button"
+              onClick={() => setIndoorMode((v) => !v)}
+              title="Toggle clean Indoor floor-plan canvas vs Outdoor satellite view"
+              style={{
+                position: 'absolute',
+                left: 12,
+                bottom: 130,
+                zIndex: 1000,
+                background: indoorMode ? '#111111' : '#ffffff',
+                color: indoorMode ? '#ffffff' : '#111111',
+                border: '1px solid rgba(17,17,17,0.18)',
+                borderRadius: 10,
+                padding: '0.4rem 0.65rem',
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                boxShadow: '0 2px 8px rgba(0,0,0,0.18)',
+                cursor: 'pointer',
+              }}
+            >
+              {indoorMode ? 'Indoor View' : 'Outdoor View'}
+            </button>
+          )}
+
+          {navigationActive &&
+            calculatedRoute.length > 1 &&
+            (() => {
+              const floorStep = generateTurnInstructions(calculatedRoute, edges).find(
+                (t) => t.direction === 'floor-change'
+              );
+              if (!floorStep) return null;
+              const targetFloorObj = venueFloors.find(
+                (f) =>
+                  String(f.level_index) === floorStep.floor ||
+                  f.label.toLowerCase().includes(floorStep.floor.toLowerCase())
+              );
+              return (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 64,
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    zIndex: 1040,
+                    background: '#ffffff',
+                    color: '#111111',
+                    border: '1px solid #0284C7',
+                    borderRadius: 12,
+                    padding: '0.45rem 0.85rem',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.6rem',
+                    boxShadow: '0 6px 18px rgba(0,0,0,0.16)',
+                  }}
+                >
+                  <span>↕ {floorStep.text}</span>
+                  {targetFloorObj && targetFloorObj.id !== activeFloorPlan?.id && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveFloorPlan(targetFloorObj)}
+                      style={{
+                        background: '#0284C7',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: 8,
+                        padding: '0.25rem 0.55rem',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      View {targetFloorObj.label}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
           <MapView
             latitude={mapCenterLat}
             longitude={mapCenterLng}
@@ -2342,6 +2630,11 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             userLat={userLat}
             userLng={userLng}
             userHeading={userHeading}
+            gpsAccuracy={gpsAccuracy}
+            activeFloorPlan={activeFloorPlan}
+            indoorFeatures={indoorFeatures}
+            highlightedStoreId={selectedDestinationStoreId || null}
+            indoorMode={indoorMode}
             route={calculatedRoute}
             theme="satellite"
             showGraphMesh={showMesh}
@@ -2353,6 +2646,7 @@ export function MapPage({ scopedExhibition }: { scopedExhibition?: ScopedExhibit
             visitedStallIds={visitedStallIds}
             headingUpMode={isHeadingUp}
             recenterTrigger={recenterCount}
+            browseStallsHref={scopedExhibition?.basePath ? `${scopedExhibition.basePath}/booths` : '/directory'}
             onSelectStore={(id) => {
               // Check if the ID is a navigation node (block) first
               const matchedNode = nodes.find(n => n.id === id);

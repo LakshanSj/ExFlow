@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { type Store, type NavigationNode, type NavigationEdge } from '../lib/supabase';
+import { type Store, type NavigationNode, type NavigationEdge, type VenueFloor, type IndoorFeature } from '../lib/supabase';
 import { extractBlocksFromNodes, matchStoreToBlock, type BlockEntity } from '../utils/blocks';
 import { isFacilityStore } from '../utils/facilities';
 import { calculateShortestRotation, calculateReturnToNorthRotation, shouldUpdateHeading } from '../utils/headingUp';
 import { MapControlsOverlay } from './MapControlsOverlay';
+import { renderFloorPlanOverlay } from './map/FloorPlanLayer';
+import { floorToCalibration, renderVectorFeatures } from './map/VectorGeometryLayer';
 
 // ── Satellite / Street tile sources ──────────────────────────────────────────
 const TILE_SOURCES = {
@@ -45,6 +47,12 @@ interface MapViewProps {
   headingUpMode?: boolean;
   onPannedChange?: (isPanned: boolean) => void;
   recenterTrigger?: number;
+  browseStallsHref?: string;
+  activeFloorPlan?: VenueFloor | null;
+  indoorFeatures?: IndoorFeature[];
+  gpsAccuracy?: number | null;
+  highlightedStoreId?: string | null;
+  indoorMode?: boolean;
 }
 
 export function MapView({
@@ -68,11 +76,20 @@ export function MapView({
   headingUpMode = false,
   onPannedChange,
   recenterTrigger = 0,
+  browseStallsHref = '/directory',
+  activeFloorPlan = null,
+  indoorFeatures = [],
+  gpsAccuracy = null,
+  highlightedStoreId = null,
+  indoorMode = false,
 }: MapViewProps) {
   const viewportWrapperRef = useRef<HTMLDivElement>(null);
   const rotatorRef = useRef<HTMLDivElement>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<L.Map | null>(null);
+  const floorPlanLayerRef = useRef<L.LayerGroup | null>(null);
+  const vectorLayerRef = useRef<L.LayerGroup | null>(null);
+  const accuracyLayerRef = useRef<L.LayerGroup | null>(null);
 
   // Heading-Up camera rotation state & refs
   const [cameraRotation, setCameraRotation] = useState<number>(0);
@@ -119,7 +136,6 @@ export function MapView({
     };
   }, [onSelectStore]);
   const [currentZoom, setCurrentZoom] = useState(DEFAULT_ZOOM);
-  const zoomBounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLayerRef = useRef<L.FeatureGroup | null>(null);
   const meshLayerRef = useRef<L.FeatureGroup | null>(null);
@@ -246,10 +262,6 @@ export function MapView({
     // Track user gesture interactions to avoid snapping map during active pan/zoom
     const handleTouchOrDragStart = () => {
       isUserInteractingRef.current = true;
-      if (zoomBounceTimerRef.current) {
-        clearTimeout(zoomBounceTimerRef.current);
-        zoomBounceTimerRef.current = null;
-      }
       if (headingUpModeRef.current) {
         isPannedAwayRef.current = true;
         onPannedChangeRef.current?.(true);
@@ -263,6 +275,9 @@ export function MapView({
 
     newMap.on('dragstart zoomstart movestart', handleTouchOrDragStart);
     newMap.on('dragend zoomend moveend', handleTouchOrDragEnd);
+    newMap.on('zoomend', () => {
+      setCurrentZoom(newMap.getZoom());
+    });
 
     // ResizeObserver to continuously handle layout / flexbox container recalculations
     const resizeObserver = new ResizeObserver(() => {
@@ -283,37 +298,25 @@ export function MapView({
       viewportWrapperRef.current.appendChild((newMap as any)._controlContainer);
     }
 
-    // Keep zoom indicator updated in real-time
+    // Keep zoom indicator updated in real-time without snapping back
     newMap.on('zoom', () => {
       setCurrentZoom(newMap.getZoom());
     });
 
-    // Auto bounce-back: strictly maintain default zoom ratio 18.0
-    // If someone zooms in (ratio > 18.0), automatically zoom out to 18.0
-    // If someone zooms out (ratio < 18.0), automatically zoom in to 18.0
     newMap.on('zoomend', () => {
-      const z = newMap.getZoom();
-      setCurrentZoom(z);
-
-      if (zoomBounceTimerRef.current) {
-        clearTimeout(zoomBounceTimerRef.current);
-        zoomBounceTimerRef.current = null;
-      }
-
-      if (Math.abs(z - DEFAULT_ZOOM) > 0.05) {
-        zoomBounceTimerRef.current = setTimeout(() => {
-          try {
-            if (newMap && mapContainerRef.current && Math.abs(newMap.getZoom() - DEFAULT_ZOOM) > 0.05) {
-              newMap.setZoom(DEFAULT_ZOOM, { animate: true });
-            }
-          } catch {
-            // map may have unmounted
-          }
-        }, 500);
-      }
+      setCurrentZoom(newMap.getZoom());
     });
 
     // Create Layer groups
+    const floorPlanLayer = L.layerGroup().addTo(newMap);
+    floorPlanLayerRef.current = floorPlanLayer;
+
+    const vectorLayer = L.layerGroup().addTo(newMap);
+    vectorLayerRef.current = vectorLayer;
+
+    const accuracyLayer = L.layerGroup().addTo(newMap);
+    accuracyLayerRef.current = accuracyLayer;
+
     const markersLayer = L.layerGroup().addTo(newMap);
     markersLayerRef.current = markersLayer;
 
@@ -327,10 +330,6 @@ export function MapView({
 
     // Clean up on unmount
     return () => {
-      if (zoomBounceTimerRef.current) {
-        clearTimeout(zoomBounceTimerRef.current);
-        zoomBounceTimerRef.current = null;
-      }
       resizeObserver.disconnect();
       newMap.off('dragstart zoomstart movestart', handleTouchOrDragStart);
       newMap.off('dragend zoomend moveend', handleTouchOrDragEnd);
@@ -340,11 +339,58 @@ export function MapView({
       newMap.remove();
       setMap(null);
       markersLayerRef.current = null;
+      floorPlanLayerRef.current = null;
+      vectorLayerRef.current = null;
+      accuracyLayerRef.current = null;
       routeLayerRef.current = null;
       meshLayerRef.current = null;
       tileLayerRef.current = null;
     };
   }, []); // Run once on mount only — do NOT include lat/lng/zoom here
+
+  // 1b. Render calibrated floor-plan overlay & indoor vector geometry
+  useEffect(() => {
+    if (!map || !floorPlanLayerRef.current) return;
+    renderFloorPlanOverlay(floorPlanLayerRef.current, activeFloorPlan, indoorMode ? 0.96 : 0.85);
+  }, [map, activeFloorPlan, indoorMode]);
+
+  useEffect(() => {
+    if (!map || !vectorLayerRef.current) return;
+    const cal = floorToCalibration(activeFloorPlan, [latitude, longitude]);
+    renderVectorFeatures(vectorLayerRef.current, indoorFeatures, cal, {
+      zoomLevel: currentZoom,
+      highlightedStoreId,
+      onSelectFeature: (feat) => {
+        if (feat.store_id) {
+          onSelectStore?.(feat.store_id);
+        }
+      },
+    });
+  }, [map, activeFloorPlan, indoorFeatures, latitude, longitude, currentZoom, highlightedStoreId, onSelectStore]);
+
+  // Adjust tile opacity cleanly when in Indoor Mode so floor plans & booths stand out
+  useEffect(() => {
+    if (!tileLayerRef.current) return;
+    tileLayerRef.current.setOpacity(indoorMode && activeFloorPlan ? 0.16 : 1);
+  }, [indoorMode, activeFloorPlan]);
+
+  // 1c. Render live GPS accuracy circle
+  useEffect(() => {
+    const layer = accuracyLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    if (userLat !== null && userLng !== null && gpsAccuracy != null && gpsAccuracy > 0) {
+      L.circle([userLat, userLng], {
+        radius: Math.min(gpsAccuracy, 80),
+        color: '#E83E18',
+        weight: 1,
+        opacity: 0.45,
+        fillColor: '#E83E18',
+        fillOpacity: 0.1,
+        interactive: false,
+      }).addTo(layer);
+    }
+  }, [map, userLat, userLng, gpsAccuracy]);
 
   // 2. Tile Layer Theme Manager
   useEffect(() => {
@@ -504,13 +550,13 @@ export function MapView({
           </p>
           <div style="display:flex;flex-direction:column;gap:0.35rem;">
             <button onclick="window.__onNavigateToStore && window.__onNavigateToStore('${block.id}')" style="display:block;width:100%;background:linear-gradient(135deg,#06b6d4,#3b82f6);color:#fff;padding:0.38rem 0.5rem;border:none;border-radius:6px;font-size:0.75rem;font-weight:700;cursor:pointer;text-align:center;">🧭 Navigate Here</button>
-            <a href="/stores" style="display:block;background:rgba(255,255,255,0.08);border:1px solid rgba(0,0,0,0.1);color:#334155;padding:0.3rem;border-radius:6px;font-size:0.72rem;font-weight:600;text-decoration:none;text-align:center;">Browse Stalls</a>
+            <a href="${browseStallsHref}" style="display:block;background:rgba(255,255,255,0.08);border:1px solid rgba(0,0,0,0.1);color:#334155;padding:0.3rem;border-radius:6px;font-size:0.72rem;font-weight:600;text-decoration:none;text-align:center;">Browse Stalls</a>
           </div>
         </div>
       `);
       markersLayer.addLayer(marker);
     });
-  }, [map, currentZoom, nodes, stores, route, tourStops, visitedStallIds]);
+  }, [map, currentZoom, nodes, stores, route, tourStops, visitedStallIds, browseStallsHref]);
 
 
   // 5. Render User Location Marker (with Direction Cone)
@@ -688,8 +734,10 @@ export function MapView({
     const destId = route[route.length - 1].id;
     if (destId !== lastFittedDestRef.current) {
       lastFittedDestRef.current = destId;
-      const center = fullLine.getBounds().getCenter();
-      map.setView(center, DEFAULT_ZOOM, { animate: true });
+      const bounds = fullLine.getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [48, 48], maxZoom: 19, animate: true });
+      }
     }
   }, [map, route, outdoorSegmentCount]);
 
@@ -755,6 +803,7 @@ export function MapView({
     >
       <div
         ref={rotatorRef}
+        className={isRotatedViewActive ? 'exflow-map-rotated' : undefined}
         style={isRotatedViewActive ? {
           position: 'absolute',
           top: '50%',
@@ -765,6 +814,7 @@ export function MapView({
           transformOrigin: 'center center',
           transition: isTransitioningRef.current ? 'transform 0.35s cubic-bezier(0.25, 1, 0.5, 1)' : 'none',
           willChange: 'transform',
+          ['--exflow-counter-rotation' as string]: `${-cameraRotation}deg`,
         } : {
           position: 'absolute',
           top: 0,
@@ -774,6 +824,15 @@ export function MapView({
           transform: 'none',
         }}
       >
+        {isRotatedViewActive && (
+          <style>{`
+            .exflow-map-rotated .custom-map-pin-wrapper > div,
+            .exflow-map-rotated .leaflet-tooltip,
+            .exflow-map-rotated .leaflet-popup-content-wrapper {
+              transform: rotate(var(--exflow-counter-rotation, 0deg));
+            }
+          `}</style>
+        )}
         <div
           ref={mapContainerRef}
           className="map-container"

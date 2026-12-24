@@ -1,4 +1,12 @@
-import { type Store, type NavigationNode, type NavigationEdge, type Exhibition, type Category } from '../lib/supabase';
+import {
+  type Store,
+  type NavigationNode,
+  type NavigationEdge,
+  type Exhibition,
+  type Category,
+  type VenueFloor,
+  type IndoorFeature,
+} from '../lib/supabase';
 
 export const OFFLINE_CACHE_VERSION = 1;
 export const OFFLINE_VENUE_CACHE_KEY = 'exnav_offline_venue_cache_v1';
@@ -13,6 +21,8 @@ export interface CachedVenueSnapshot {
   edges: NavigationEdge[];
   exhibitions?: Exhibition[];
   categories?: Category[];
+  floors?: VenueFloor[];
+  indoorFeatures?: IndoorFeature[];
   settings?: Record<string, unknown> | null;
 }
 

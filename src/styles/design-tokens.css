@@ -22,7 +22,11 @@
 
   --exnav-bg: #F4F3EE;
   --exnav-surface: #FFFFFF;
+  --exnav-surface-elevated: #FFFFFF;
   --exnav-surface-subtle: #EAE8E1;
+  --exnav-hairline: #E2DFD7;
+  --exnav-ink-soft: #2C2A27;
+  --exnav-teal-surface: #EBF7F6;
 
   --exnav-muted: #57534E;
   --exnav-text-secondary: #57534E;

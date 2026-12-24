@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -61,12 +62,27 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
   const [edges, setEdges] = useState<NavigationEdge[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   useTrackVisitorPresence(exhibition?.id ?? null);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
+
+    // Immediately clear previous exhibition so global listeners (like LiveBroadcastContext)
+    // never keep playing/showing Exhibition A while Exhibition B is loading.
+    setExhibition(null);
+    setVenue(null);
+    setAllStores([]);
+    setExhibitors([]);
+    setFacilityStores([]);
+    setEvents([]);
+    setCategories([]);
+    setAnnouncements([]);
+    setNodes([]);
+    setEdges([]);
+
     if (!routeKey) {
-      setExhibition(null);
       setLoading(false);
       return;
     }
@@ -75,6 +91,8 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
     setError(null);
     try {
       const matched = await fetchPublishedExhibitionBySlug(routeKey);
+      if (seq !== loadSeqRef.current) return;
+
       if (!matched) {
         setExhibition(null);
         setLoading(false);
@@ -86,6 +104,8 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
       }
 
       const bundle = await fetchExhibitionBundle(matched);
+      if (seq !== loadSeqRef.current) return;
+
       setExhibition(bundle.exhibition);
       setVenue(bundle.venue);
       setAllStores(bundle.allStores);
@@ -97,10 +117,13 @@ export function VisitorExhibitionProvider({ children }: { children: ReactNode })
       setNodes(bundle.nodes);
       setEdges(bundle.edges);
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       console.error('Error loading visitor exhibition bundle:', err);
       setError('Unable to load exhibition details right now.');
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [routeKey]);
 

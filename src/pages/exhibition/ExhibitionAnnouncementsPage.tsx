@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertTriangle, Info, Megaphone, Radio, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useVisitorExhibition } from '../../contexts/VisitorExhibitionContext';
@@ -8,7 +8,31 @@ import { EmptyState } from '../../components/ui';
 export function ExhibitionAnnouncementsPage() {
   const { exhibition, announcements, refreshExhibition } = useVisitorExhibition();
   const { activeBroadcast, isPlaying, handleListen, handleMute } = useLiveBroadcast();
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
   const exhibitionId = exhibition?.id;
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const toggleSpeakAnnouncement = (id: string, title: string, message: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingId === id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(`${title}. ${message}`);
+    utterance.onend = () => setSpeakingId((curr) => (curr === id ? null : curr));
+    utterance.onerror = () => setSpeakingId((curr) => (curr === id ? null : curr));
+    setSpeakingId(id);
+    window.speechSynthesis.speak(utterance);
+  };
 
   useEffect(() => {
     if (!exhibitionId) return;
@@ -30,6 +54,11 @@ export function ExhibitionAnnouncementsPage() {
 
   if (!exhibition) return null;
 
+  const exhibitionBroadcast =
+    activeBroadcast && activeBroadcast.exhibition_id === exhibition.id
+      ? activeBroadcast
+      : null;
+
   return (
     <div className="visitor-container py-6 sm:py-8 space-y-5">
       <div className="bg-white border border-[#111111] rounded-[12px] p-5 shadow-[4px_4px_0_0_#111111]">
@@ -45,17 +74,17 @@ export function ExhibitionAnnouncementsPage() {
       <section
         className="rounded-[12px] p-5 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
         style={{
-          borderColor: activeBroadcast ? '#111111' : '#D6D3CB',
-          backgroundColor: activeBroadcast ? '#FFF5F2' : '#FFFFFF',
-          boxShadow: activeBroadcast ? '3px 3px 0 0 #111111' : undefined,
+          borderColor: exhibitionBroadcast ? '#111111' : '#D6D3CB',
+          backgroundColor: exhibitionBroadcast ? '#FFF5F2' : '#FFFFFF',
+          boxShadow: exhibitionBroadcast ? '3px 3px 0 0 #111111' : undefined,
         }}
       >
         <div className="flex items-start gap-3">
           <div
             className="w-10 h-10 rounded-[10px] flex items-center justify-center shrink-0"
             style={{
-              backgroundColor: activeBroadcast ? '#E9411B' : '#F4F3EE',
-              color: activeBroadcast ? '#FFFFFF' : '#57534E',
+              backgroundColor: exhibitionBroadcast ? '#E9411B' : '#F4F3EE',
+              color: exhibitionBroadcast ? '#FFFFFF' : '#57534E',
             }}
           >
             <Radio size={18} />
@@ -65,7 +94,7 @@ export function ExhibitionAnnouncementsPage() {
               <h2 className="text-[16px] font-extrabold text-[#111111] m-0">
                 Live Voice Broadcast
               </h2>
-              {activeBroadcast ? (
+              {exhibitionBroadcast ? (
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#E9411B] text-white text-[10.5px] font-bold uppercase tracking-wider">
                   <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                   Live Now
@@ -77,7 +106,7 @@ export function ExhibitionAnnouncementsPage() {
               )}
             </div>
             <p className="text-[13px] text-[#57534E] mt-1 mb-0">
-              {activeBroadcast
+              {exhibitionBroadcast
                 ? isPlaying
                   ? `Playing live organizer audio for ${exhibition.title}.`
                   : `Organizer voice broadcast is live for ${exhibition.title}. Tap Listen Live to hear it.`
@@ -86,7 +115,7 @@ export function ExhibitionAnnouncementsPage() {
           </div>
         </div>
 
-        {activeBroadcast && (
+        {exhibitionBroadcast && (
           <button
             type="button"
             onClick={isPlaying ? handleMute : handleListen}
@@ -136,10 +165,28 @@ export function ExhibitionAnnouncementsPage() {
                     {new Date(ann.created_at).toLocaleString()}
                   </span>
                 </div>
-                <h2 className="text-[16px] font-extrabold text-[#111111] m-0">{ann.title}</h2>
-                <p className="text-[13.5px] text-[#57534E] leading-relaxed mt-1.5 mb-0">
-                  {ann.message}
-                </p>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-[16px] font-extrabold text-[#111111] m-0">{ann.title}</h2>
+                    <p className="text-[13.5px] text-[#57534E] leading-relaxed mt-1.5 mb-0">
+                      {ann.message}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleSpeakAnnouncement(ann.id, ann.title, ann.message)}
+                    aria-pressed={speakingId === ann.id}
+                    className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] border px-3 text-[12px] font-bold cursor-pointer transition-colors"
+                    style={{
+                      borderColor: speakingId === ann.id ? '#111111' : '#D6D3CB',
+                      backgroundColor: speakingId === ann.id ? '#111111' : '#F4F3EE',
+                      color: speakingId === ann.id ? '#FFFFFF' : '#111111',
+                    }}
+                  >
+                    {speakingId === ann.id ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    <span>{speakingId === ann.id ? 'Stop' : 'Listen'}</span>
+                  </button>
+                </div>
               </article>
             );
           })}

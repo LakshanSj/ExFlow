@@ -1,4 +1,4 @@
-import { type NavigationNode, type NavigationEdge } from '../lib/supabase';
+import { type NavigationNode, type NavigationEdge, type FloorConnector } from '../lib/supabase';
 import { type BuildingRectangle } from './geometry';
 
 /**
@@ -186,6 +186,12 @@ export function findClosestPointOnGraph(
  * the drawn graph (edges and nodes). Snaps both start and end coordinates to the closest
  * point on any drawn path segment, dynamically splits edges, and routes strictly via Dijkstra.
  */
+export interface RouteOptions {
+  accessibleOnly?: boolean;
+  floorChangePenaltyMeters?: number;
+  connectors?: FloorConnector[];
+}
+
 export function calculateShortestPathBetweenCoordinates(
   startLat: number,
   startLng: number,
@@ -194,13 +200,20 @@ export function calculateShortestPathBetweenCoordinates(
   nodes: NavigationNode[],
   edges: NavigationEdge[],
   explicitStartNodeId?: string | null,
-  explicitEndNodeId?: string | null
+  explicitEndNodeId?: string | null,
+  options?: RouteOptions
 ): NavigationNode[] {
   if (nodes.length === 0 || edges.length === 0) return [];
 
   // Map of nodes for quick O(1) lookup
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const validEdges = edges.filter((e) => nodeMap.has(e.from_node_id) && nodeMap.has(e.to_node_id));
+  const validEdges = edges.filter(
+    (e) =>
+      !e.is_blocked &&
+      (!options?.accessibleOnly || (e.is_accessible !== false && e.transition_type !== 'stairs' && e.transition_type !== 'escalator')) &&
+      nodeMap.has(e.from_node_id) &&
+      nodeMap.has(e.to_node_id)
+  );
   if (validEdges.length === 0 && nodes.length === 0) return [];
 
   // 1. Find start snap
@@ -425,7 +438,7 @@ export function calculateShortestPathBetweenCoordinates(
   }
 
   // Run Dijkstra strictly through drawn edges and snap points
-  const path = calculateShortestPath(startNodeId, endNodeId, tempNodes, tempEdges);
+  const path = calculateShortestPath(startNodeId, endNodeId, tempNodes, tempEdges, [], options);
   if (path && path.length > 0) {
     return path;
   }
@@ -445,7 +458,11 @@ export function calculateShortestPathBetweenCoordinates(
       let bridgeB: NavigationNode | null = null;
 
       for (const sa of candidateStartNodes) {
+        const floorA = sa.floor_id ?? sa.floor ?? '1';
         for (const eb of candidateEndNodes) {
+          const floorB = eb.floor_id ?? eb.floor ?? '1';
+          // Never create a direct 2D bridge across different floors
+          if (floorA !== floorB) continue;
           const d = getDistance(sa.latitude, sa.longitude, eb.latitude, eb.longitude);
           if (d < minGap) {
             minGap = d;
@@ -455,7 +472,7 @@ export function calculateShortestPathBetweenCoordinates(
         }
       }
 
-      // If the gap between components is reasonable (<= 150m), inject a bridge edge and route
+      // If the gap between components is reasonable (<= 150m) on the same floor, inject a bridge edge and route
       if (bridgeA && bridgeB && minGap <= 150) {
         const bridgeEdge: NavigationEdge = {
           id: '__component_bridge_edge__',
@@ -465,18 +482,35 @@ export function calculateShortestPathBetweenCoordinates(
           is_bidirectional: true,
           created_at: new Date().toISOString(),
         };
-        const bridgedPath = calculateShortestPath(startNodeId, endNodeId, tempNodes, [...tempEdges, bridgeEdge]);
+        const bridgedPath = calculateShortestPath(
+          startNodeId,
+          endNodeId,
+          tempNodes,
+          [...tempEdges, bridgeEdge],
+          [],
+          options
+        );
         if (bridgedPath && bridgedPath.length > 0) {
           return bridgedPath;
         }
       }
     }
 
-    // Secondary fallback: route along the drawn graph from startNodeId to the closest reachable node
-    if (candidateStartNodes.length > 0) {
-      const closestReachable = findClosestNode(endSnap.snapLat, endSnap.snapLng, candidateStartNodes);
-      if (closestReachable && closestReachable.id !== startNodeId) {
-        const partial = calculateShortestPath(startNodeId, closestReachable.id, tempNodes, tempEdges);
+    // Secondary fallback: only route to a nearby reachable node on the SAME floor (<= 25m from target)
+    // so unreachable or cross-floor destinations fail cleanly instead of drawing invalid lines.
+    const endNodeObj = nodeMap.get(endNodeId);
+    const endFloor = endNodeObj?.floor_id ?? endNodeObj?.floor ?? null;
+    const sameFloorCandidates = endFloor
+      ? candidateStartNodes.filter((n) => (n.floor_id ?? n.floor ?? '1') === endFloor)
+      : candidateStartNodes;
+    if (sameFloorCandidates.length > 0) {
+      const closestReachable = findClosestNode(endSnap.snapLat, endSnap.snapLng, sameFloorCandidates);
+      if (
+        closestReachable &&
+        closestReachable.id !== startNodeId &&
+        getDistance(closestReachable.latitude, closestReachable.longitude, endSnap.snapLat, endSnap.snapLng) <= 25
+      ) {
+        const partial = calculateShortestPath(startNodeId, closestReachable.id, tempNodes, tempEdges, [], options);
         if (partial && partial.length > 0) {
           return partial;
         }
@@ -881,12 +915,53 @@ export function getReachableNodes(
 /**
  * Compute the shortest path between start and end node IDs using Dijkstra's algorithm.
  */
+class MinHeap {
+  private heap: Array<{ id: string; dist: number }> = [];
+
+  get size(): number {
+    return this.heap.length;
+  }
+
+  push(item: { id: string; dist: number }): void {
+    this.heap.push(item);
+    let idx = this.heap.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (this.heap[parent].dist <= this.heap[idx].dist) break;
+      [this.heap[parent], this.heap[idx]] = [this.heap[idx], this.heap[parent]];
+      idx = parent;
+    }
+  }
+
+  pop(): { id: string; dist: number } | undefined {
+    const top = this.heap[0];
+    const last = this.heap.pop();
+    if (this.heap.length > 0 && last) {
+      this.heap[0] = last;
+      let idx = 0;
+      const len = this.heap.length;
+      while (true) {
+        const left = idx * 2 + 1;
+        const right = idx * 2 + 2;
+        let smallest = idx;
+        if (left < len && this.heap[left].dist < this.heap[smallest].dist) smallest = left;
+        if (right < len && this.heap[right].dist < this.heap[smallest].dist) smallest = right;
+        if (smallest === idx) break;
+        [this.heap[idx], this.heap[smallest]] = [this.heap[smallest], this.heap[idx]];
+        idx = smallest;
+      }
+    }
+    return top;
+  }
+}
+
 export function calculateShortestPath(
   startId: string,
   endId: string,
   nodes: NavigationNode[],
   edges: NavigationEdge[],
-  _buildingRectangles: BuildingRectangle[] = []
+  _buildingRectangles: BuildingRectangle[] = [],
+  options?: RouteOptions
 ): NavigationNode[] {
 
   if (!startId || !endId || nodes.length === 0) return [];
@@ -895,80 +970,120 @@ export function calculateShortestPath(
     return node ? [node] : [];
   }
 
-  // 1. Build Adjacency Graph (blocking edges that cross building rectangles)
+  const accessibleOnly = options?.accessibleOnly === true;
+  const defaultFloorPenalty = options?.floorChangePenaltyMeters ?? 15;
+  const nodeMap = new Map<string, NavigationNode>();
   const graph: GraphAdjacency = {};
+
   nodes.forEach((n) => {
+    nodeMap.set(n.id, n);
     graph[n.id] = [];
   });
 
-  edges.forEach((edge) => {
-    // Ensure both nodes exist in nodes list
-    if (graph[edge.from_node_id] && graph[edge.to_node_id]) {
-      const nodeA = nodes.find((n) => n.id === edge.from_node_id);
-      const nodeB = nodes.find((n) => n.id === edge.to_node_id);
+  const isNodeAllowed = (n: NavigationNode | undefined): boolean => {
+    if (!n) return false;
+    if (!accessibleOnly) return true;
+    if (n.is_accessible === false) return false;
+    if (n.type === 'stairs' || n.type === 'escalator') return false;
+    return true;
+  };
 
-      const weight = edge.distance > 0
+  edges.forEach((edge) => {
+    if (edge.is_blocked) return;
+    if (
+      accessibleOnly &&
+      (edge.is_accessible === false || edge.transition_type === 'stairs' || edge.transition_type === 'escalator')
+    ) {
+      return;
+    }
+
+    const nodeA = nodeMap.get(edge.from_node_id);
+    const nodeB = nodeMap.get(edge.to_node_id);
+    if (!isNodeAllowed(nodeA) || !isNodeAllowed(nodeB)) return;
+    if (!graph[edge.from_node_id] || !graph[edge.to_node_id]) return;
+
+    const baseDist =
+      edge.distance > 0
         ? edge.distance
-        : (nodeA && nodeB ? getDistance(nodeA.latitude, nodeA.longitude, nodeB.latitude, nodeB.longitude) : 1);
-      
-      graph[edge.from_node_id].push({ toId: edge.to_node_id, weight });
-      
-      // All drawn walkways are bidirectional by default unless explicitly false
-      if (edge.is_bidirectional !== false) {
-        graph[edge.to_node_id].push({ toId: edge.from_node_id, weight });
-      }
+        : nodeA && nodeB
+        ? getDistance(nodeA.latitude, nodeA.longitude, nodeB.latitude, nodeB.longitude)
+        : 1;
+
+    const floorA = nodeA?.floor_id ?? nodeA?.floor ?? '1';
+    const floorB = nodeB?.floor_id ?? nodeB?.floor ?? '1';
+    const isCrossFloor = floorA !== floorB;
+    const penalty =
+      edge.floor_penalty_meters != null && edge.floor_penalty_meters > 0
+        ? edge.floor_penalty_meters
+        : isCrossFloor
+        ? defaultFloorPenalty
+        : 0;
+
+    const weight = baseDist + penalty;
+    graph[edge.from_node_id].push({ toId: edge.to_node_id, weight });
+
+    if (edge.is_bidirectional !== false) {
+      graph[edge.to_node_id].push({ toId: edge.from_node_id, weight });
     }
   });
 
-  // 2. Initialize Dijkstra tables
+  // 1b. Inject explicit FloorConnector cross-floor links when provided
+  if (options?.connectors && options.connectors.length > 0) {
+    for (const conn of options.connectors) {
+      if (!conn.is_active) continue;
+      if (
+        accessibleOnly &&
+        (!conn.is_accessible || conn.connector_type === 'stairs' || conn.connector_type === 'escalator')
+      ) {
+        continue;
+      }
+      const nodeA = nodeMap.get(conn.from_node_id);
+      const nodeB = nodeMap.get(conn.to_node_id);
+      if (!isNodeAllowed(nodeA) || !isNodeAllowed(nodeB)) continue;
+      if (!graph[conn.from_node_id] || !graph[conn.to_node_id]) continue;
+
+      const weight = conn.floor_penalty_meters > 0 ? conn.floor_penalty_meters : defaultFloorPenalty;
+      graph[conn.from_node_id].push({ toId: conn.to_node_id, weight });
+      if (conn.is_bidirectional) {
+        graph[conn.to_node_id].push({ toId: conn.from_node_id, weight });
+      }
+    }
+  }
+
+  // 2. Initialize Dijkstra tables with MinHeap
   const distances: { [nodeId: string]: number } = {};
   const previous: { [nodeId: string]: string | null } = {};
-  const unvisited = new Set<string>();
+  const visited = new Set<string>();
+  const pq = new MinHeap();
 
   nodes.forEach((n) => {
     distances[n.id] = Infinity;
     previous[n.id] = null;
-    unvisited.add(n.id);
   });
 
   distances[startId] = 0;
+  pq.push({ id: startId, dist: 0 });
 
-  // 3. Dijkstra loop
-  while (unvisited.size > 0) {
-    // Find node with minimum distance in unvisited set
-    let currentId: string | null = null;
-    let minDistance = Infinity;
+  while (pq.size > 0) {
+    const popped = pq.pop();
+    if (!popped) break;
+    const currentId = popped.id;
 
-    unvisited.forEach((id) => {
-      if (distances[id] < minDistance) {
-        minDistance = distances[id];
-        currentId = id;
-      }
-    });
+    if (visited.has(currentId)) continue;
+    visited.add(currentId);
 
-    // If target is unreachable or all remaining nodes are infinity, stop
-    if (currentId === null || minDistance === Infinity) {
-      break;
-    }
+    if (currentId === endId) break;
 
-    // Found target
-    if (currentId === endId) {
-      break;
-    }
-
-    unvisited.delete(currentId);
-
-    // Update neighbors
     const neighbors = graph[currentId] || [];
-    neighbors.forEach((neighbor) => {
-      if (unvisited.has(neighbor.toId)) {
-        const alt = distances[currentId!] + neighbor.weight;
-        if (alt < distances[neighbor.toId]) {
-          distances[neighbor.toId] = alt;
-          previous[neighbor.toId] = currentId;
-        }
+    for (const neighbor of neighbors) {
+      if (visited.has(neighbor.toId)) continue;
+      const alt = distances[currentId] + neighbor.weight;
+      if (alt < distances[neighbor.toId]) {
+        distances[neighbor.toId] = alt;
+        previous[neighbor.toId] = currentId;
+        pq.push({ id: neighbor.toId, dist: alt });
       }
-    });
+    }
   }
 
   // 4. Reconstruct path
@@ -987,7 +1102,6 @@ export function calculateShortestPath(
   }
 
   // Map IDs to actual Node objects
-  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
   return pathIds.map((id) => nodeMap.get(id)!).filter(Boolean);
 }
 
@@ -1732,6 +1846,231 @@ export function optimizeStallVisitOrderWithExitGate<T extends TourPoint>(
     exitGate,
     totalDistanceMeters: Math.round(minTotalDistance),
     legDistances,
+  };
+}
+
+// ── Relative Turn & Floor-Transition Instructions ─────────────────────────────
+
+export type TurnDirection =
+  | 'start'
+  | 'straight'
+  | 'slight-left'
+  | 'left'
+  | 'sharp-left'
+  | 'slight-right'
+  | 'right'
+  | 'sharp-right'
+  | 'u-turn'
+  | 'floor-change'
+  | 'arrive';
+
+export interface TurnInstruction {
+  nodeId: string;
+  direction: TurnDirection;
+  text: string;
+  distanceMeters: number;
+  floor: string;
+}
+
+function getBearingDegrees(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const lat1Rad = (lat1 * Math.PI) / 180;
+  const lat2Rad = (lat2 * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2Rad);
+  const x =
+    Math.cos(lat1Rad) * Math.sin(lat2Rad) -
+    Math.sin(lat1Rad) * Math.cos(lat2Rad) * Math.cos(dLon);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function classifyTurnAngle(deltaDeg: number): TurnDirection {
+  const norm = ((deltaDeg + 540) % 360) - 180; // [-180, 180)
+  const abs = Math.abs(norm);
+  if (abs <= 22) return 'straight';
+  if (abs >= 150) return 'u-turn';
+  if (norm > 0) {
+    if (abs <= 55) return 'slight-right';
+    if (abs <= 125) return 'right';
+    return 'sharp-right';
+  } else {
+    if (abs <= 55) return 'slight-left';
+    if (abs <= 125) return 'left';
+    return 'sharp-left';
+  }
+}
+
+export function generateTurnInstructions(
+  route: NavigationNode[],
+  edges: NavigationEdge[] = [],
+  userHeadingDegrees?: number | null
+): TurnInstruction[] {
+  if (route.length === 0) return [];
+  if (route.length === 1) {
+    return [
+      {
+        nodeId: route[0].id,
+        direction: 'arrive',
+        text: `Arrive at ${route[0].label}`,
+        distanceMeters: 0,
+        floor: route[0].floor || '1',
+      },
+    ];
+  }
+
+  const instructions: TurnInstruction[] = [];
+  const firstFloor = route[0].floor || '1';
+  const firstDist = Math.round(
+    getDistance(route[0].latitude, route[0].longitude, route[1].latitude, route[1].longitude)
+  );
+  let initialText = `Head toward ${route[1].label} (${firstDist}m)`;
+  if (userHeadingDegrees != null && Number.isFinite(userHeadingDegrees)) {
+    const legBearing = getBearingDegrees(
+      route[0].latitude,
+      route[0].longitude,
+      route[1].latitude,
+      route[1].longitude
+    );
+    const initDir = classifyTurnAngle(legBearing - userHeadingDegrees);
+    if (initDir === 'left' || initDir === 'slight-left' || initDir === 'sharp-left') {
+      initialText = `Turn left toward ${route[1].label} (${firstDist}m)`;
+    } else if (initDir === 'right' || initDir === 'slight-right' || initDir === 'sharp-right') {
+      initialText = `Turn right toward ${route[1].label} (${firstDist}m)`;
+    } else if (initDir === 'u-turn') {
+      initialText = `Turn around toward ${route[1].label} (${firstDist}m)`;
+    } else {
+      initialText = `Continue straight toward ${route[1].label} (${firstDist}m)`;
+    }
+  }
+  instructions.push({
+    nodeId: route[0].id,
+    direction: 'start',
+    text: initialText,
+    distanceMeters: firstDist,
+    floor: firstFloor,
+  });
+
+  for (let i = 1; i < route.length - 1; i++) {
+    const prev = route[i - 1];
+    const curr = route[i];
+    const next = route[i + 1];
+
+    const floorCurr = curr.floor || '1';
+    const floorNext = next.floor || '1';
+    const legDist = Math.round(
+      getDistance(curr.latitude, curr.longitude, next.latitude, next.longitude)
+    );
+
+    if (floorCurr !== floorNext) {
+      const matchingEdge = edges.find(
+        (e) =>
+          (e.from_node_id === curr.id && e.to_node_id === next.id) ||
+          (e.is_bidirectional !== false && e.from_node_id === next.id && e.to_node_id === curr.id)
+      );
+      const via =
+        matchingEdge?.transition_type === 'elevator' || curr.type === 'elevator' || next.type === 'elevator'
+          ? 'Elevator'
+          : matchingEdge?.transition_type === 'escalator' || curr.type === 'escalator'
+          ? 'Escalator'
+          : 'Stairs';
+      instructions.push({
+        nodeId: curr.id,
+        direction: 'floor-change',
+        text: `Take ${via} to Floor ${floorNext}`,
+        distanceMeters: legDist,
+        floor: floorNext,
+      });
+      continue;
+    }
+
+    const bearingIn = getBearingDegrees(prev.latitude, prev.longitude, curr.latitude, curr.longitude);
+    const bearingOut = getBearingDegrees(curr.latitude, curr.longitude, next.latitude, next.longitude);
+    const dir = classifyTurnAngle(bearingOut - bearingIn);
+
+    const phraseMap: Record<TurnDirection, string> = {
+      start: 'Start',
+      straight: `Continue straight (${legDist}m)`,
+      'slight-left': `Bear slight left at ${curr.label} (${legDist}m)`,
+      left: `Turn left at ${curr.label} (${legDist}m)`,
+      'sharp-left': `Turn sharp left at ${curr.label} (${legDist}m)`,
+      'slight-right': `Bear slight right at ${curr.label} (${legDist}m)`,
+      right: `Turn right at ${curr.label} (${legDist}m)`,
+      'sharp-right': `Turn sharp right at ${curr.label} (${legDist}m)`,
+      'u-turn': `Make a U-turn at ${curr.label} (${legDist}m)`,
+      'floor-change': `Change to Floor ${floorNext}`,
+      arrive: `Arrive at ${curr.label}`,
+    };
+
+    instructions.push({
+      nodeId: curr.id,
+      direction: dir,
+      text: phraseMap[dir],
+      distanceMeters: legDist,
+      floor: floorNext,
+    });
+  }
+
+  const last = route[route.length - 1];
+  instructions.push({
+    nodeId: last.id,
+    direction: 'arrive',
+    text: `Arrive at ${last.label}`,
+    distanceMeters: 0,
+    floor: last.floor || '1',
+  });
+
+  return instructions;
+}
+
+// ── Configurable ETA Calculation ──────────────────────────────────────────────
+
+export interface RouteEtaEstimate {
+  distanceMeters: number;
+  floorTransitions: number;
+  estimatedSeconds: number;
+  estimatedMinutes: number;
+  isEstimate: true;
+  disclaimer: string;
+}
+
+/**
+ * Computes an estimated walking time (explicitly marked as an estimate,
+ * not a guaranteed arrival time) factoring in walking speed and vertical
+ * floor-transition delays.
+ */
+export function estimateRouteEta(
+  route: NavigationNode[],
+  distanceMeters: number,
+  options?: {
+    walkingSpeedMps?: number;
+    accessibleOnly?: boolean;
+    transitionDelaySeconds?: number;
+  }
+): RouteEtaEstimate {
+  const speed =
+    options?.walkingSpeedMps && options.walkingSpeedMps > 0
+      ? options.walkingSpeedMps
+      : options?.accessibleOnly
+      ? 0.85
+      : 1.2;
+
+  let floorTransitions = 0;
+  for (let i = 0; i < route.length - 1; i++) {
+    const fA = route[i].floor_id ?? route[i].floor ?? '1';
+    const fB = route[i + 1].floor_id ?? route[i + 1].floor ?? '1';
+    if (fA !== fB) floorTransitions++;
+  }
+
+  const transitionCost = floorTransitions * (options?.transitionDelaySeconds ?? 30);
+  const estimatedSeconds = Math.max(0, Math.round(distanceMeters / speed + transitionCost));
+  const estimatedMinutes = Math.max(1, Math.ceil(estimatedSeconds / 60));
+
+  return {
+    distanceMeters: Math.round(distanceMeters),
+    floorTransitions,
+    estimatedSeconds,
+    estimatedMinutes,
+    isEstimate: true,
+    disclaimer: 'Estimated walking time (actual time may vary)',
   };
 }
 

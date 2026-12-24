@@ -40,6 +40,7 @@ export function MapControlsOverlay({
 }: MapControlsOverlayProps) {
   return (
     <div
+      className="exnav-map-controls-overlay"
       style={{
         position: 'absolute',
         bottom,
@@ -80,6 +81,7 @@ export function MapControlsOverlay({
       {onToggleFullScreen && (
         <button
           type="button"
+          className="exnav-map-fullscreen-btn"
           onClick={onToggleFullScreen}
           title={isFullScreen ? 'Exit Full Screen' : 'Open Full Screen Map'}
           aria-label={isFullScreen ? 'Exit Full Screen' : 'Open Full Screen Map'}

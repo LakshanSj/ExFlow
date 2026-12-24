@@ -4,7 +4,6 @@ import { AuthProvider } from './contexts/AuthContext';
 import { LiveBroadcastProvider } from './contexts/LiveBroadcastContext';
 import { NetworkProvider } from './contexts/NetworkContext';
 import { VisitorExhibitionProvider } from './contexts/VisitorExhibitionContext';
-import { ExhibitionVisitorLayout } from './components/layout/ExhibitionVisitorLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { RealtimeAnnouncements } from './components/RealtimeAnnouncements';
 import { OfflineStatusBanner } from './components/OfflineStatusBanner';
@@ -45,20 +44,22 @@ function ScrollToTop() {
 
 // Lazy load page components to improve initial loading performance
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
-const HomePage = lazy(() => import('./pages/HomePage').then(m => ({ default: m.HomePage })));
 const StoreDirectoryPage = lazy(() => import('./pages/StoreDirectoryPage').then(m => ({ default: m.StoreDirectoryPage })));
 const StoreDetailPage = lazy(() => import('./pages/StoreDetailPage').then(m => ({ default: m.StoreDetailPage })));
-const ExhibitionDirectoryPage = lazy(() => import('./pages/ExhibitionDirectoryPage').then(m => ({ default: m.ExhibitionDirectoryPage })));
-const ExhibitionHomePage = lazy(() => import('./pages/exhibition/ExhibitionHomePage').then(m => ({ default: m.ExhibitionHomePage })));
-const ExhibitionEventsPage = lazy(() => import('./pages/exhibition/ExhibitionEventsPage').then(m => ({ default: m.ExhibitionEventsPage })));
-const ExhibitionExhibitorsPage = lazy(() => import('./pages/exhibition/ExhibitionExhibitorsPage').then(m => ({ default: m.ExhibitionExhibitorsPage })));
-const ExhibitionBoothsPage = lazy(() => import('./pages/exhibition/ExhibitionBoothsPage').then(m => ({ default: m.ExhibitionBoothsPage })));
-const ExhibitionMapPage = lazy(() => import('./pages/exhibition/ExhibitionMapPage').then(m => ({ default: m.ExhibitionMapPage })));
-const ExhibitionFacilitiesPage = lazy(() => import('./pages/exhibition/ExhibitionFacilitiesPage').then(m => ({ default: m.ExhibitionFacilitiesPage })));
 const ExhibitionAnnouncementsPage = lazy(() => import('./pages/exhibition/ExhibitionAnnouncementsPage').then(m => ({ default: m.ExhibitionAnnouncementsPage })));
-const MapPage = lazy(() => import('./pages/MapPage').then(m => ({ default: m.MapPage })));
 const SearchPage = lazy(() => import('./pages/SearchPage').then(m => ({ default: m.SearchPage })));
 const ExhibitorPortalPage = lazy(() => import('./pages/exhibitor/ExhibitorPortalPage').then(m => ({ default: m.ExhibitorPortalPage })));
+
+// Direction C — Hybrid Venue Pass Visitor Portal
+const PreviewDiscoverPage = lazy(() => import('./pages/preview/PreviewDiscoverPage').then(m => ({ default: m.PreviewDiscoverPage })));
+const PreviewExhibitionsPage = lazy(() => import('./pages/preview/PreviewExhibitionsPage').then(m => ({ default: m.PreviewExhibitionsPage })));
+const PreviewSavedPage = lazy(() => import('./pages/preview/PreviewSavedPage').then(m => ({ default: m.PreviewSavedPage })));
+const PreviewExhibitionLayout = lazy(() => import('./pages/preview/PreviewExhibitionLayout').then(m => ({ default: m.PreviewExhibitionLayout })));
+const PreviewExhibitionOverviewPage = lazy(() => import('./pages/preview/PreviewExhibitionOverviewPage').then(m => ({ default: m.PreviewExhibitionOverviewPage })));
+const PreviewExplorePage = lazy(() => import('./pages/preview/PreviewExplorePage').then(m => ({ default: m.PreviewExplorePage })));
+const PreviewSchedulePage = lazy(() => import('./pages/preview/PreviewSchedulePage').then(m => ({ default: m.PreviewSchedulePage })));
+const PreviewExhibitionMapPage = lazy(() => import('./pages/preview/PreviewMapPage').then(m => ({ default: m.PreviewExhibitionMapPage })));
+const PreviewGlobalMapPage = lazy(() => import('./pages/preview/PreviewMapPage').then(m => ({ default: m.PreviewGlobalMapPage })));
 
 // Centered loading fallback component
 function PageLoader() {
@@ -112,41 +113,46 @@ function App() {
               <Route path="/register" element={<RedirectToAdminLogin />} />
 
               {/* Public routes (no login required) */}
-              <Route path="/" element={<HomePage />} />
-              <Route path="/map" element={<MapPage />} />
+              <Route path="/" element={<PreviewDiscoverPage />} />
+              <Route path="/map" element={<PreviewGlobalMapPage />} />
               <Route path="/map3d" element={<Navigate to="/map" replace />} />
+              <Route path="/saved" element={<PreviewSavedPage />} />
               <Route path="/search" element={<SearchPage />} />
-              <Route path="/exhibitions" element={<ExhibitionDirectoryPage />} />
+              <Route path="/exhibitions" element={<PreviewExhibitionsPage />} />
               <Route
                 path="/exhibitions/:slug"
                 element={
                   <VisitorExhibitionProvider>
-                    <ExhibitionVisitorLayout />
+                    <PreviewExhibitionLayout />
                   </VisitorExhibitionProvider>
                 }
               >
-                <Route index element={<ExhibitionHomePage />} />
-                <Route path="events" element={<ExhibitionEventsPage />} />
-                <Route path="exhibitors" element={<ExhibitionExhibitorsPage />} />
-                <Route path="booths" element={<ExhibitionBoothsPage />} />
-                <Route path="map" element={<ExhibitionMapPage />} />
-                <Route path="facilities" element={<ExhibitionFacilitiesPage />} />
+                <Route index element={<PreviewExhibitionOverviewPage />} />
+                <Route path="explore" element={<PreviewExplorePage />} />
+                <Route path="map" element={<PreviewExhibitionMapPage />} />
+                <Route path="schedule" element={<PreviewSchedulePage />} />
+                <Route path="events" element={<PreviewSchedulePage />} />
+                <Route path="exhibitors" element={<PreviewExplorePage />} />
+                <Route path="booths" element={<Navigate to="../explore?tab=booths" replace />} />
+                <Route path="facilities" element={<Navigate to="../explore?tab=facilities" replace />} />
                 <Route path="announcements" element={<ExhibitionAnnouncementsPage />} />
               </Route>
               <Route
                 path="/e/:slug"
                 element={
                   <VisitorExhibitionProvider>
-                    <ExhibitionVisitorLayout />
+                    <PreviewExhibitionLayout />
                   </VisitorExhibitionProvider>
                 }
               >
-                <Route index element={<ExhibitionHomePage />} />
-                <Route path="events" element={<ExhibitionEventsPage />} />
-                <Route path="exhibitors" element={<ExhibitionExhibitorsPage />} />
-                <Route path="booths" element={<ExhibitionBoothsPage />} />
-                <Route path="map" element={<ExhibitionMapPage />} />
-                <Route path="facilities" element={<ExhibitionFacilitiesPage />} />
+                <Route index element={<PreviewExhibitionOverviewPage />} />
+                <Route path="explore" element={<PreviewExplorePage />} />
+                <Route path="map" element={<PreviewExhibitionMapPage />} />
+                <Route path="schedule" element={<PreviewSchedulePage />} />
+                <Route path="events" element={<PreviewSchedulePage />} />
+                <Route path="exhibitors" element={<PreviewExplorePage />} />
+                <Route path="booths" element={<Navigate to="../explore?tab=booths" replace />} />
+                <Route path="facilities" element={<Navigate to="../explore?tab=facilities" replace />} />
                 <Route path="announcements" element={<ExhibitionAnnouncementsPage />} />
               </Route>
               <Route path="/stores" element={<StoreDirectoryPage />} />
@@ -171,6 +177,10 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+
+              {/* Redirect retired /preview URLs cleanly to canonical portal */}
+              <Route path="/preview" element={<Navigate to="/" replace />} />
+              <Route path="/preview/*" element={<Navigate to="/" replace />} />
 
               {/* Fallback */}
               <Route path="*" element={<Navigate to="/" replace />} />

@@ -29,6 +29,35 @@ interface LiveBroadcastContextValue {
   handleExpand: () => void;
 }
 
+// ─── YouTube Helpers ──────────────────────────────────────────────────────────
+
+function extractYoutubeVideoId(raw: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) return clean;
+
+  const patterns = [
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+    /youtu\.be\/([a-zA-Z0-9_-]{11})/,
+    /\/live\/([a-zA-Z0-9_-]{11})/,
+    /\/embed\/([a-zA-Z0-9_-]{11})/,
+    /\/shorts\/([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = clean.match(pattern);
+    if (match?.[1]) return match[1];
+  }
+  return clean;
+}
+
+function buildYoutubeEmbedUrl(videoId: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+  return `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=0&controls=0&playsinline=1&enablejsapi=1${origin}`;
+}
+
 // ─── Context ──────────────────────────────────────────────────────────────────
 
 const LiveBroadcastContext = createContext<LiveBroadcastContextValue | null>(null);
@@ -38,7 +67,9 @@ const LiveBroadcastContext = createContext<LiveBroadcastContextValue | null>(nul
 export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isInsideExhibitionRoute =
-    location.pathname.startsWith('/exhibitions/') || location.pathname.startsWith('/exhibition/');
+    location.pathname.startsWith('/exhibitions/') ||
+    location.pathname.startsWith('/exhibition/') ||
+    location.pathname.startsWith('/e/');
 
   const [scopedExhibitionId, setScopedExhibitionId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -62,8 +93,11 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const userMutedBroadcastIdRef = useRef<string | null>(null);
+  const confirmedPlayingRef = useRef(false);
 
   const stopIframePlayback = useCallback(() => {
+    confirmedPlayingRef.current = false;
     setIsPlaying(false);
     if (iframeRef.current) {
       try {
@@ -81,11 +115,16 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   // ── Fetch + Real-time subscription scoped to activeExhibitionId ───────────
 
   useEffect(() => {
+    // Always clear previous exhibition's broadcast & stop audio immediately on switch
+    userMutedBroadcastIdRef.current = null;
+    setActiveBroadcast(null);
+    stopIframePlayback();
+
     if (!activeExhibitionId) {
-      setActiveBroadcast(null);
-      stopIframePlayback();
       return;
     }
+
+    let cancelled = false;
 
     const fetchScopedBroadcast = async () => {
       try {
@@ -99,14 +138,19 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
           .limit(1);
 
         if (error) throw error;
-        if (data && data.length > 0) {
+        if (cancelled) return;
+
+        if (data && data.length > 0 && data[0].exhibition_id === activeExhibitionId) {
           setActiveBroadcast(data[0]);
         } else {
+          userMutedBroadcastIdRef.current = null;
           setActiveBroadcast(null);
           stopIframePlayback();
         }
       } catch (err) {
-        console.error('LiveBroadcastContext: Error fetching active broadcast:', err);
+        if (!cancelled) {
+          console.error('LiveBroadcastContext: Error fetching active broadcast:', err);
+        }
       }
     };
 
@@ -115,11 +159,16 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
     let pollInterval: ReturnType<typeof setInterval> | null = null;
     const channel = supabase
       .channel(`live-broadcast-public-feed:${activeExhibitionId}`)
-      .on('broadcast', { event: 'broadcast_stopped' }, () => {
+      .on('broadcast', { event: 'broadcast_stopped' }, (msg) => {
+        if (cancelled) return;
+        const payloadExId = (msg?.payload as { exhibitionId?: string } | undefined)?.exhibitionId;
+        if (payloadExId && payloadExId !== activeExhibitionId) return;
+        userMutedBroadcastIdRef.current = null;
         setActiveBroadcast(null);
         stopIframePlayback();
       })
       .on('broadcast', { event: 'broadcast_started' }, (msg) => {
+        if (cancelled) return;
         const incoming = (msg?.payload as { broadcast?: Announcement } | undefined)?.broadcast;
         if (incoming && incoming.exhibition_id === activeExhibitionId && incoming.is_active) {
           setActiveBroadcast(incoming);
@@ -127,8 +176,14 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
       })
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'announcements' },
+        {
+          event: '*',
+          schema: 'public',
+          table: 'announcements',
+          filter: `exhibition_id=eq.${activeExhibitionId}`,
+        },
         (payload) => {
+          if (cancelled) return;
           const { eventType } = payload;
           if (eventType === 'INSERT' || eventType === 'UPDATE') {
             const ann = payload.new as Announcement;
@@ -137,6 +192,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
               if (ann.is_active) {
                 setActiveBroadcast(ann);
               } else {
+                userMutedBroadcastIdRef.current = null;
                 setActiveBroadcast(null);
                 stopIframePlayback();
               }
@@ -145,6 +201,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
             const oldId = payload.old.id;
             setActiveBroadcast((prev) => {
               if (prev?.id === oldId) {
+                userMutedBroadcastIdRef.current = null;
                 stopIframePlayback();
                 return null;
               }
@@ -155,7 +212,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
       )
       .subscribe((status) => {
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          if (!pollInterval) {
+          if (!pollInterval && !cancelled) {
             pollInterval = setInterval(fetchScopedBroadcast, 10_000);
           }
         }
@@ -165,6 +222,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
     const backgroundPoll = setInterval(fetchScopedBroadcast, 15_000);
 
     return () => {
+      cancelled = true;
       if (pollInterval) clearInterval(pollInterval);
       clearInterval(backgroundPoll);
       supabase.removeChannel(channel);
@@ -173,25 +231,131 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
 
   // ── Audio helpers ─────────────────────────────────────────────────────────
 
-  const youtubeId = activeBroadcast?.message || '';
+  const scopedActiveBroadcast =
+    activeBroadcast &&
+    activeExhibitionId &&
+    activeBroadcast.exhibition_id === activeExhibitionId
+      ? activeBroadcast
+      : null;
+
+  const youtubeId = extractYoutubeVideoId(scopedActiveBroadcast?.message || '');
+
+  // Reset confirmed playback state when the video ID changes
+  useEffect(() => {
+    confirmedPlayingRef.current = false;
+  }, [youtubeId]);
+
+  // Listen for YouTube iframe player state reports to know if unmuted playback actually started
+  useEffect(() => {
+    const handleMessage = (e: MessageEvent) => {
+      if (typeof e.origin !== 'string' || !e.origin.includes('youtube.com')) return;
+      let data: {
+        event?: string;
+        info?: number | { playerState?: number; muted?: boolean };
+      } | null = null;
+      if (typeof e.data === 'string') {
+        try {
+          data = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+      } else if (e.data && typeof e.data === 'object') {
+        data = e.data;
+      }
+      if (!data) return;
+
+      if (data.event === 'onStateChange' && typeof data.info === 'number') {
+        if (data.info === 1) {
+          confirmedPlayingRef.current = true;
+        } else if (data.info === 0 || data.info === 2) {
+          confirmedPlayingRef.current = false;
+        }
+      } else if (data.event === 'infoDelivery' && data.info && typeof data.info === 'object') {
+        const { playerState, muted } = data.info;
+        if (playerState === 1 && muted !== true) {
+          confirmedPlayingRef.current = true;
+        } else if (playerState === 0 || playerState === 2 || muted === true) {
+          confirmedPlayingRef.current = false;
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  // Auto-start playback by default when entering an exhibition with an active broadcast
+  useEffect(() => {
+    if (
+      scopedActiveBroadcast &&
+      youtubeId &&
+      !isPlaying &&
+      userMutedBroadcastIdRef.current !== scopedActiveBroadcast.id
+    ) {
+      setIsPlaying(true);
+    }
+  }, [scopedActiveBroadcast, youtubeId, isPlaying]);
 
   // Keep iframe in sync when youtubeId changes while playing
   useEffect(() => {
     if (isPlaying && iframeRef.current && youtubeId) {
-      iframeRef.current.src = `https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=0&controls=0&playsinline=1&enablejsapi=1`;
+      iframeRef.current.src = buildYoutubeEmbedUrl(youtubeId);
     }
   }, [youtubeId, isPlaying]);
 
+  // Fallback for cold page loads where browsers defer unmuted autoplay until first user gesture
+  useEffect(() => {
+    if (!isPlaying || !youtubeId) return;
+
+    const detach = () => {
+      window.removeEventListener('click', unlockPlayback, true);
+      window.removeEventListener('touchend', unlockPlayback, true);
+      window.removeEventListener('keydown', unlockPlayback, true);
+    };
+
+    const unlockPlayback = (e: Event) => {
+      const target = e.target;
+      if (target instanceof Element && target.closest('[data-broadcast-mute-btn]')) {
+        return;
+      }
+      detach();
+      if (!confirmedPlayingRef.current && iframeRef.current) {
+        iframeRef.current.src = buildYoutubeEmbedUrl(youtubeId);
+        try {
+          iframeRef.current.contentWindow?.postMessage(
+            '{"event":"command","func":"unMute","args":""}',
+            '*'
+          );
+          iframeRef.current.contentWindow?.postMessage(
+            '{"event":"command","func":"playVideo","args":""}',
+            '*'
+          );
+        } catch {
+          // ignore cross-origin postMessage errors
+        }
+      }
+    };
+
+    window.addEventListener('click', unlockPlayback, true);
+    window.addEventListener('touchend', unlockPlayback, true);
+    window.addEventListener('keydown', unlockPlayback, true);
+
+    return detach;
+  }, [isPlaying, youtubeId]);
+
   const handleListen = useCallback(() => {
+    userMutedBroadcastIdRef.current = null;
+    confirmedPlayingRef.current = false;
     setIsPlaying(true);
     if (iframeRef.current && youtubeId) {
-      iframeRef.current.src = `https://www.youtube.com/embed/${youtubeId}?autoplay=1&mute=0&controls=0&playsinline=1&enablejsapi=1`;
+      iframeRef.current.src = buildYoutubeEmbedUrl(youtubeId);
     }
   }, [youtubeId]);
 
   const handleMute = useCallback(() => {
+    userMutedBroadcastIdRef.current = scopedActiveBroadcast?.id ?? null;
     stopIframePlayback();
-  }, [stopIframePlayback]);
+  }, [scopedActiveBroadcast, stopIframePlayback]);
 
   const handleDismiss = useCallback(() => {
     if (activeBroadcast) {
@@ -210,7 +374,7 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
   return (
     <LiveBroadcastContext.Provider
       value={{
-        activeBroadcast,
+        activeBroadcast: scopedActiveBroadcast,
         isPlaying,
         isDismissed,
         handleListen,
@@ -230,14 +394,14 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
         <div
           style={{
             position: 'fixed',
-            top: '0px',
-            left: '0px',
+            bottom: 0,
+            right: 0,
             width: '2px',
             height: '2px',
             overflow: 'hidden',
-            zIndex: -1000,
+            zIndex: 0,
             pointerEvents: 'none',
-            opacity: 0.99,
+            opacity: 0.001,
           }}
         >
           <iframe
@@ -246,7 +410,18 @@ export function LiveBroadcastProvider({ children }: { children: ReactNode }) {
             height="200"
             src="about:blank"
             title="Live Broadcast Audio Stream"
-            allow="autoplay; encrypted-media"
+            referrerPolicy="strict-origin-when-cross-origin"
+            allow="autoplay; encrypted-media; picture-in-picture"
+            onLoad={() => {
+              try {
+                iframeRef.current?.contentWindow?.postMessage(
+                  '{"event":"listening","id":"exflow-broadcast"}',
+                  '*'
+                );
+              } catch {
+                // ignore cross-origin postMessage errors
+              }
+            }}
             style={{ border: 'none' }}
           />
         </div>
